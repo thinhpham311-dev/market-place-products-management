@@ -13,7 +13,7 @@ interface CategoryCardProps {
   getCategoryStats: (cat: ProductCategory) => {
     directProducts: number;
     totalProducts: number;
-    totalRevenue: number;
+    totalRevenue?: number;
   };
   onEdit: (category: ProductCategory) => void;
   onDelete: (id: string) => void;
@@ -40,7 +40,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
   onAddSubcategory,
   onToggleStatus,
 }) => {
-  const { t, tc, tcd, formatCurrency } = useTranslation();
+  const { t, tc, tcd } = useTranslation();
   const [expanded, setExpanded] = useState(defaultExpanded);
 
   useEffect(() => {
@@ -50,7 +50,7 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
   const children = category.children || [];
   const hasChildren = children.length > 0;
   const totalDescendants = countAllDescendants(category);
-  const { totalProducts, totalRevenue } = getCategoryStats(category);
+  const { totalProducts } = getCategoryStats(category);
   const isActive = category.category_active === true;
   const isUpdatingStatus = Boolean(updatingCategoryIds?.[category.id]);
 
@@ -217,9 +217,6 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
       <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-xs">
         <span className="font-semibold text-slate-700 dark:text-slate-300">
           {totalProducts} {t('table.products_unit')}
-        </span>
-        <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-          {formatCurrency(totalRevenue)}
         </span>
       </div>
 

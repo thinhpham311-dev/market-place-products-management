@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ProductBrand, Product } from '@/types/product';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import {
@@ -8,8 +8,14 @@ import {
   updateBrand,
   deleteBrand,
   toggleBrandStatus,
+  setBrands,
   reorderBrands,
 } from '@/store/slices/brandsSlice';
+import {
+  apiGetBrandAllList,
+  extractBrandArray,
+  mapRawBrandList,
+} from '@/services/BrandService';
 import { showToast } from '@/store/slices/uiSlice';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { Icons } from '@/components/ui/Icons';
@@ -54,6 +60,27 @@ export const BrandManager: React.FC<BrandManagerProps> = ({ products }) => {
   const [pendingDeleteBrand, setPendingDeleteBrand] = useState<ProductBrand | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const fetchBrands = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const res = await apiGetBrandAllList();
+      const rawList = extractBrandArray(res.data);
+      if (Array.isArray(rawList)) {
+        const mapped = mapRawBrandList(rawList);
+        dispatch(setBrands(mapped));
+      }
+    } catch {
+      // Keep existing state or fallback
+    } finally {
+      setIsLoading(false);
+    }
+  }, [dispatch]);
+
+  useEffect(() => {
+    void fetchBrands();
+  }, [fetchBrands]);
 
   const handleDragStart = (e: React.DragEvent, id: string) => {
     e.dataTransfer.setData('text/plain', id);
@@ -289,6 +316,17 @@ export const BrandManager: React.FC<BrandManagerProps> = ({ products }) => {
             />
           </div>
 
+          <button
+            type="button"
+            onClick={fetchBrands}
+            disabled={isLoading}
+            className="px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+            title="Làm mới danh sách từ API /v1/api/brand/all/list"
+          >
+            <Icons.RefreshCw size={13} className={isLoading ? 'animate-spin' : ''} />
+            <span className="hidden sm:inline">{isLoading ? 'Đang tải...' : 'Làm mới'}</span>
+          </button>
+
           <Button
             variant="primary"
             size="sm"
@@ -302,7 +340,16 @@ export const BrandManager: React.FC<BrandManagerProps> = ({ products }) => {
       </div>
 
       {/* Brand Grid */}
-      {filteredBrands.length === 0 ? (
+      {isLoading && brands.length === 0 ? (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-12 text-center shadow-sm">
+          <div className="w-10 h-10 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto mb-3">
+            <Icons.RefreshCw size={20} className="animate-spin" />
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Đang tải danh sách thương hiệu từ API /v1/api/brand/all/list...
+          </p>
+        </div>
+      ) : filteredBrands.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-12 text-center shadow-sm">
           <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto mb-3">
             <Icons.Package size={24} />

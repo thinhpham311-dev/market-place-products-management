@@ -32,37 +32,15 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({ user, onLogout
   const isOwner = isShopOwner(user);
 
   // Exact roles returned from the API
-  const apiRoles: string[] =
-    Array.isArray(user.authority) && user.authority.length > 0
-      ? user.authority
-      : user.role
-      ? [user.role]
-      : ['SHOP_OWNER'];
+  const apiRoles: string[] = user.authority
+     
 
   const apiRoleText = apiRoles.join(', ');
 
-  const displayName =
-    user.userName && user.userName !== 'Super Admin' && user.userName !== 'Shop Admin'
-      ? user.userName
-      : isSuper
-      ? 'Admin Shop (Root)'
-      : isOwner
-      ? (user.email === 'owneradmin@novashop.vn' ? 'Owner Admin' : 'Trần Minh (Shop Owner)')
-      : user.email
-      ? user.email.split('@')[0]
-      : 'Shop Admin';
+  const displayName = user.userName 
 
   const displayEmail = user.email || 'admin@novashop.vn';
-  const displayAvatar =
-    user.avatar && user.avatar !== 'SA'
-      ? user.avatar
-      : displayName
-      ? displayName.slice(0, 2).toUpperCase()
-      : isSuper
-      ? 'SA'
-      : isOwner
-      ? 'SO'
-      : 'AD';
+  const displayAvatar =user.avatar 
 
   const avatarGradient = isSuper
     ? 'from-purple-600 to-violet-800'
@@ -128,7 +106,7 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({ user, onLogout
             {/* Direct Roles Display from API */}
             <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
               <div className="flex items-center justify-between text-[10px] text-slate-400 font-medium">
-                <span>Roles từ API:</span>
+                <span>Roles:</span>
                 <span className="font-mono text-[9px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-600 dark:text-slate-300">
                   {apiRoles.length} role
                 </span>

@@ -365,45 +365,6 @@ export async function POST(req: Request): Promise<Response> {
       return NextResponse.json(responseData);
     }
 
-    // 3. If upstream backend is completely offline or unreachable (ECONNREFUSED, ETIMEDOUT, etc.)
-    const isNetworkOrConnectionError =
-      !lastError?.response &&
-      (lastError?.code === "ECONNREFUSED" ||
-        lastError?.code === "ENOTFOUND" ||
-        lastError?.code === "ETIMEDOUT" ||
-        String(lastError?.message || "").includes("Network Error"));
-
-    if (isNetworkOrConnectionError) {
-      const generatedSpuId = `spu-${Date.now()}`;
-      return NextResponse.json(
-        {
-          message: "Create SPU success (offline fallback)",
-          status: 201,
-          metadata: {
-            spu: {
-              _id: generatedSpuId,
-              product_id: generatedSpuId,
-              spu_id: generatedSpuId,
-              product_name: payload.product_name,
-              product_thumb: payload.product_thumb,
-              product_description: payload.product_description,
-              product_price: payload.product_price,
-              product_brand: payload.product_brand,
-              product_category: payload.product_category,
-              product_attributes: payload.product_attributes,
-              product_variations: payload.product_variations,
-              sku_list: payload.sku_list,
-              isDraft: true,
-              isPublished: false,
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-            },
-          },
-        },
-        { status: 201 },
-      );
-    }
-
     const normalized = handleAxiosError(lastError);
     return NextResponse.json(
       {

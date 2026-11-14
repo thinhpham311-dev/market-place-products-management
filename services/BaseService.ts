@@ -211,6 +211,9 @@ export function resolveApiEndpointLabel(endpoint: string): string {
   if (endpoint.includes("/category/all/list")) {
     return "Danh sách danh mục";
   }
+  if (endpoint.includes("/brand/all/list")) {
+    return "Danh sách thương hiệu";
+  }
   if (endpoint.includes("/product/spu/create")) {
     return "Tạo sản phẩm SPU";
   }

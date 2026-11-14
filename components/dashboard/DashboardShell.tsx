@@ -27,6 +27,7 @@ import {
   setPublishedProducts,
 } from '@/store/slices/productsSlice';
 import { setCategories } from '@/store/slices/categoriesSlice';
+import { setBrands } from '@/store/slices/brandsSlice';
 import { useHydrated } from '@/store/StoreProvider';
 import { apiSignOut, apiGetShopProfile } from '@/services/AuthService';
 import { refreshAccessTokenSingleFlight } from '@/services/BaseService';
@@ -45,6 +46,11 @@ import {
   extractCategoryArray,
   mapRawCategoryList,
 } from '@/services/CategoryService';
+import {
+  apiGetBrandAllList,
+  extractBrandArray,
+  mapRawBrandList,
+} from '@/services/BrandService';
 import { Sidebar, TabType, TAB_ROUTES } from '@/components/dashboard/Sidebar';
 import { Header } from '@/components/dashboard/Header';
 import { AccessDenied } from '@/components/ui/AccessDenied';
@@ -150,16 +156,28 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
       try {
         const isCatManager = isCategoryManager(user);
 
-        // Category Manager is restricted from products & inventory - only fetch categories
+        // Category Manager is restricted from products & inventory - fetch categories and brands
         if (isCatManager) {
           try {
-            const categoriesRes = await apiGetCategoryAllList();
-            const rawCategories = extractCategoryArray(categoriesRes.data);
-            if (Array.isArray(rawCategories)) {
-              const mappedCategories = mapRawCategoryList(rawCategories);
-              dispatch(setCategories(mappedCategories));
+            const [categoriesRes, brandsRes] = await Promise.allSettled([
+              apiGetCategoryAllList(),
+              apiGetBrandAllList(),
+            ]);
+            if (categoriesRes.status === 'fulfilled') {
+              const rawCategories = extractCategoryArray(categoriesRes.value.data);
+              if (Array.isArray(rawCategories)) {
+                const mappedCategories = mapRawCategoryList(rawCategories);
+                dispatch(setCategories(mappedCategories));
+              }
+              dispatch(removeApiError('/api/category/all/list'));
             }
-            dispatch(removeApiError('/api/category/all/list'));
+            if (brandsRes.status === 'fulfilled') {
+              const rawBrands = extractBrandArray(brandsRes.value.data);
+              if (Array.isArray(rawBrands)) {
+                dispatch(setBrands(mapRawBrandList(rawBrands)));
+              }
+              dispatch(removeApiError('/api/brand/all/list'));
+            }
           } catch (err: unknown) {
             const message = getApiErrorMessage(err);
             dispatch(
@@ -180,10 +198,11 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
           return;
         }
 
-        const [publishedRes, draftedRes, categoriesRes] = await Promise.allSettled([
+        const [publishedRes, draftedRes, categoriesRes, brandsRes] = await Promise.allSettled([
           apiGetPublishedSpuList(),
           apiGetDraftedSpuList(),
           apiGetCategoryAllList(),
+          apiGetBrandAllList(),
         ]);
 
         const failedErrors: DashboardApiError[] = [];
@@ -297,6 +316,14 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
           if (Array.isArray(rawCategories)) {
             const mappedCategories = mapRawCategoryList(rawCategories);
             dispatch(setCategories(mappedCategories));
+          }
+        }
+
+        if (brandsRes.status === 'fulfilled') {
+          const rawBrands = extractBrandArray(brandsRes.value.data);
+          if (Array.isArray(rawBrands)) {
+            const mappedBrands = mapRawBrandList(rawBrands);
+            dispatch(setBrands(mappedBrands));
           }
         }
 

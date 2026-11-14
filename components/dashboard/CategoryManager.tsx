@@ -121,15 +121,10 @@ export const CategoryManager: React.FC<CategoryManagerProps> = ({
         matchingTreeProducts.length > 0
           ? matchingTreeProducts.length
           : cat.productCount || 0;
-      const totalRevenue = matchingTreeProducts.reduce(
-        (acc, curr) => acc + curr.revenue,
-        0
-      );
 
       return {
         directProducts,
         totalProducts,
-        totalRevenue,
       };
     },
     [products]

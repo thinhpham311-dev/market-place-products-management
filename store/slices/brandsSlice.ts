@@ -5,65 +5,10 @@ export interface BrandsState {
   items: ProductBrand[];
 }
 
-export const INITIAL_BRANDS: ProductBrand[] = [
-  {
-    id: 'brand-1',
-    name: 'NovaWear',
-    slug: 'novawear',
-    description: 'Thương hiệu thời trang ứng dụng cao cấp phân phối độc quyền bởi NovaShop.',
-    logo: '',
-    brand_active: true,
-    productCount: 12,
-  },
-  {
-    id: 'brand-2',
-    name: 'Nike',
-    slug: 'nike',
-    description: 'Trang phục, giày dép & phụ kiện thể thao chính hãng toàn cầu.',
-    logo: '',
-    brand_active: true,
-    productCount: 8,
-  },
-  {
-    id: 'brand-3',
-    name: 'Adidas',
-    slug: 'adidas',
-    description: 'Giày thể thao, quần áo và phụ kiện phong cách ba sọc kinh điển.',
-    logo: '',
-    brand_active: true,
-    productCount: 6,
-  },
-  {
-    id: 'brand-4',
-    name: 'Puma',
-    slug: 'puma',
-    description: 'Thương hiệu thể thao tốc độ, năng động và phong cách đường phố.',
-    logo: '',
-    brand_active: true,
-    productCount: 4,
-  },
-  {
-    id: 'brand-5',
-    name: 'Uniqlo',
-    slug: 'uniqlo',
-    description: 'Thời trang thường ngày LifeWear đơn giản, tinh tế và chất lượng cao.',
-    logo: '',
-    brand_active: true,
-    productCount: 5,
-  },
-  {
-    id: 'brand-6',
-    name: 'Zara',
-    slug: 'zara',
-    description: 'Thời trang xu hướng thịnh hành phong cách châu Âu hiện đại.',
-    logo: '',
-    brand_active: false,
-    productCount: 2,
-  },
-];
+export const INITIAL_BRANDS: ProductBrand[] = [];
 
 const initialState: BrandsState = {
-  items: INITIAL_BRANDS,
+  items: [],
 };
 
 export const brandsSlice = createSlice({
