@@ -34,7 +34,7 @@ export interface SpuProductAttributes {
   attribute_value: SpuProductAttributeValue[];
   name?: string;
   items?: SpuAttributeItem[];
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 export interface ProductVariant {

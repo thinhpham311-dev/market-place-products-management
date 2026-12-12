@@ -7,6 +7,7 @@ import {
   REQUEST_HEADER_CLIENT_ID,
   REQUEST_HEADER_REFRESH_TOKEN,
   API_KEY,
+  NEXT_PUBLIC_API_KEY,
 } from "@/constants/api/api.constant";
 import store from "@/store";
 import {
@@ -21,9 +22,17 @@ import {
   showErrorToast,
 } from "@/store/slices/uiSlice";
 import { handleAxiosError } from "@/lib/http/handleAxiosError";
+import { extractUserIdFromJwt } from "@/lib/auth/jwt";
 
 const unauthorizedCode = [401];
 const baseURL = `${appConfig.apiPrefix}`;
+
+export function getApiKeyHeaders(): Record<string, string> {
+  return {
+    [REQUEST_HEADER_API_KEY]:
+      process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
+  };
+}
 
 const BaseService = axios.create({
   timeout: 60000,
@@ -72,12 +81,17 @@ export async function refreshAccessTokenSingleFlight(): Promise<string | null> {
           withCredentials: true,
         });
       } catch (err: unknown) {
-        const status = (err as { response?: { status?: number } })?.response?.status;
+        const status = (err as { response?: { status?: number } })?.response
+          ?.status;
         if (status === 404) {
-          refreshRes = await axios.post(`${baseURL}/shop/refreshtoken`, payload, {
-            headers: refreshHeaders,
-            withCredentials: true,
-          });
+          refreshRes = await axios.post(
+            `${baseURL}/shop/refreshtoken`,
+            payload,
+            {
+              headers: refreshHeaders,
+              withCredentials: true,
+            },
+          );
         } else {
           throw err;
         }
@@ -121,45 +135,11 @@ export async function refreshAccessTokenSingleFlight(): Promise<string | null> {
   return refreshPromise;
 }
 
-function extractUserIdFromJwt(token?: string): string | null {
-  if (!token) return null;
-  const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  try {
-    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    let jsonPayload = "";
-    if (typeof atob === "function") {
-      jsonPayload = decodeURIComponent(
-        atob(base64)
-          .split("")
-          .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
-          .join(""),
-      );
-    } else {
-      const g = globalThis as {
-        Buffer?: {
-          from: (str: string, enc: string) => { toString: (enc: string) => string };
-        };
-      };
-      if (g.Buffer) {
-        jsonPayload = g.Buffer.from(base64, "base64").toString("utf-8");
-      }
-    }
-    if (!jsonPayload) return null;
-    const parsed = JSON.parse(jsonPayload) as Record<string, unknown>;
-    const id = parsed.userId || parsed._id || parsed.id || parsed.sub;
-    return typeof id === "string" && id ? id : null;
-  } catch {
-    return null;
-  }
-}
-
 BaseService.interceptors.request.use(
   (config) => {
     const state = store.getState();
     const accessToken = state?.auth?.session?.token;
     const refreshToken = state?.auth?.session?.refreshToken;
-    const reqUrl = String(config.url || "");
 
     if (accessToken) {
       config.headers["authorization"] = accessToken;
@@ -172,9 +152,7 @@ BaseService.interceptors.request.use(
     const storedClientId = state?.auth?.user?.id;
     const jwtClientId = extractUserIdFromJwt(accessToken);
     const clientId =
-      jwtClientId ||
-      storedClientId ||
-      "66f1a2b3c4d5e6f7a8b9c0d1";
+      jwtClientId || storedClientId || "66f1a2b3c4d5e6f7a8b9c0d1";
 
     if (clientId) {
       config.headers[REQUEST_HEADER_CLIENT_ID] = clientId;
@@ -189,9 +167,7 @@ BaseService.interceptors.request.use(
 
     return config;
   },
-  (error) => {
-    return Promise.reject(error);
-  },
+  (error) => Promise.reject(error),
 );
 
 function normalizeEndpointPath(reqUrl: string): string {
@@ -201,44 +177,25 @@ function normalizeEndpointPath(reqUrl: string): string {
     : `/api${cleanUrl.startsWith("/") ? "" : "/"}${cleanUrl}`;
 }
 
+const ENDPOINT_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ["/product/spu/published/list", "Danh sách sản phẩm đang bán"],
+  ["/product/spu/drafted/list", "Danh sách sản phẩm nháp"],
+  ["/category/all/list", "Danh sách danh mục"],
+  ["/brand/all/list", "Danh sách thương hiệu"],
+  ["/product/spu/create", "Tạo sản phẩm SPU"],
+  ["/product/spu/update", "Cập nhật sản phẩm SPU"],
+  ["/product/spu/unpublish", "Hủy xuất bản sản phẩm SPU"],
+  ["/product/spu/publish", "Xuất bản sản phẩm SPU"],
+  ["/category/create", "Tạo danh mục"],
+  ["/category/delete", "Xóa danh mục"],
+  ["/category/update", "Cập nhật danh mục"],
+  ["/category/status", "Cập nhật danh mục"],
+  ["/shop/refreshtoken", "Làm mới phiên đăng nhập"],
+];
+
 export function resolveApiEndpointLabel(endpoint: string): string {
-  if (endpoint.includes("/product/spu/published/list")) {
-    return "Danh sách sản phẩm đang bán";
-  }
-  if (endpoint.includes("/product/spu/drafted/list")) {
-    return "Danh sách sản phẩm nháp";
-  }
-  if (endpoint.includes("/category/all/list")) {
-    return "Danh sách danh mục";
-  }
-  if (endpoint.includes("/brand/all/list")) {
-    return "Danh sách thương hiệu";
-  }
-  if (endpoint.includes("/product/spu/create")) {
-    return "Tạo sản phẩm SPU";
-  }
-  if (endpoint.includes("/product/spu/update")) {
-    return "Cập nhật sản phẩm SPU";
-  }
-  if (endpoint.includes("/product/spu/unpublish")) {
-    return "Hủy xuất bản sản phẩm SPU";
-  }
-  if (endpoint.includes("/product/spu/publish")) {
-    return "Xuất bản sản phẩm SPU";
-  }
-  if (endpoint.includes("/category/create")) {
-    return "Tạo danh mục";
-  }
-  if (endpoint.includes("/category/delete")) {
-    return "Xóa danh mục";
-  }
-  if (endpoint.includes("/category/update") || endpoint.includes("/category/status")) {
-    return "Cập nhật danh mục";
-  }
-  if (endpoint.includes("/shop/refreshtoken")) {
-    return "Làm mới phiên đăng nhập";
-  }
-  return endpoint;
+  const match = ENDPOINT_LABELS.find(([pattern]) => endpoint.includes(pattern));
+  return match ? match[1] : endpoint;
 }
 
 function notifyServerError(
@@ -266,9 +223,7 @@ function notifyServerError(
         }),
       }),
     );
-    store.dispatch(
-      showErrorToast(normalized.message),
-    );
+    store.dispatch(showErrorToast(normalized.message));
   }
 }
 
@@ -292,8 +247,10 @@ BaseService.interceptors.response.use(
             data.message.toLowerCase().includes("token expired")))
       ) {
         const authErr = new Error(data.message || "Token expired");
-        (authErr as unknown as { response: unknown; config: unknown }).response = response;
-        (authErr as unknown as { response: unknown; config: unknown }).config = response.config;
+        (authErr as unknown as { response: unknown; config: unknown }).response =
+          response;
+        (authErr as unknown as { response: unknown; config: unknown }).config =
+          response.config;
         return Promise.reject(authErr);
       }
 
@@ -340,7 +297,9 @@ BaseService.interceptors.response.use(
     const statusCode =
       response?.status ||
       (typeof response?.data?.code === "number" ? response.data.code : 0) ||
-      (typeof response?.data?.statusCode === "number" ? response.data.statusCode : 0);
+      (typeof response?.data?.statusCode === "number"
+        ? response.data.statusCode
+        : 0);
 
     const errorMessage = String(
       response?.data?.message || error?.message || "",
@@ -360,7 +319,6 @@ BaseService.interceptors.response.use(
 
     const state = store.getState();
     const isSignedIn = state?.auth?.session?.signedIn;
-    const keepMeSignedIn = state?.auth?.session?.keepMeSignedIn ?? true;
     const currentAccessToken = state?.auth?.session?.token;
     const currentRefreshToken = state?.auth?.session?.refreshToken;
     const hasAnyToken = Boolean(currentAccessToken || currentRefreshToken);
@@ -385,10 +343,14 @@ BaseService.interceptors.response.use(
             [key: string]: unknown;
           };
           if (typeof headersAny.set === "function") {
-            headersAny.set(REQUEST_HEADER_AUTH_KEY, `${TOKEN_TYPE}${newAccessToken}`);
+            headersAny.set(
+              REQUEST_HEADER_AUTH_KEY,
+              `${TOKEN_TYPE}${newAccessToken}`,
+            );
             headersAny.set("authorization", newAccessToken);
           } else {
-            headersAny[REQUEST_HEADER_AUTH_KEY] = `${TOKEN_TYPE}${newAccessToken}`;
+            headersAny[REQUEST_HEADER_AUTH_KEY] =
+              `${TOKEN_TYPE}${newAccessToken}`;
             headersAny["authorization"] = newAccessToken;
           }
           return BaseService(originalRequest);

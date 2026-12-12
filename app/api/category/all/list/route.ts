@@ -1,218 +1,156 @@
 import axios from "axios";
 import { NextResponse } from "next/server";
-import { handleAxiosError } from "@/lib/http/handleAxiosError";
-import { parseAuthCookies } from "@/lib/auth/authCookies";
 import {
-  NEXT_PUBLIC_API_KEY,
-  REQUEST_HEADER_API_KEY,
-  REQUEST_HEADER_AUTH_KEY,
-  REQUEST_HEADER_CLIENT_ID,
-} from "@/constants/api/api.constant";
+  buildUpstreamHeaders,
+  createMisconfiguredResponse,
+  createProxyErrorResponse,
+  getUpstreamBaseUrl,
+  parseSearchParamsObject,
+  safeParseJsonBody,
+} from "@/lib/api/upstreamProxy";
+import {
+  extractArrayByKeys,
+  getHttpErrorStatus,
+  isRecord,
+} from "@/lib/utils/extract";
+import { REQUEST_HEADER_API_KEY } from "@/constants/api/api.constant";
 
-const API_NEXT =
-  process.env.NEXT_PUBLIC_API_URL ||
-  process.env.NEXT_PUBLIC_BASE_URL ||
-  process.env.API_URL ||
-  "http://localhost:3055";
+const CATEGORY_LIST_KEYS = [
+  "categories",
+  "category",
+  "list",
+  "items",
+  "docs",
+  "results",
+  "data",
+] as const;
 
-function extractUserIdFromJwt(token: string): string {
-  const parts = token.split(".");
-  if (parts.length !== 3) return "";
-  try {
-    const payloadStr = Buffer.from(parts[1], "base64url").toString("utf8");
-    const parsed = JSON.parse(payloadStr) as Record<string, unknown>;
-    const uid = parsed.userId || parsed._id || parsed.id || parsed.sub;
-    return typeof uid === "string" ? uid : "";
-  } catch {
-    return "";
-  }
-}
-
-function buildUpstreamHeaders(req: Request): Record<string, string> {
-  const apiKey =
-    process.env.NEXT_PUBLIC_API_KEY ||
-    req.headers.get(REQUEST_HEADER_API_KEY) ||
-    NEXT_PUBLIC_API_KEY;
-
-  const cookies = parseAuthCookies(req);
-  const rawAuthorization =
-    req.headers.get("authorization") ||
-    req.headers.get(REQUEST_HEADER_AUTH_KEY) ||
-    cookies.accessToken ||
-    "";
-  const cleanAuthorization = rawAuthorization
-    .replace(/^Bearer\s+/i, "")
-    .split(",")[0]
-    .trim();
-
-  const headerClientId =
-    req.headers.get(REQUEST_HEADER_CLIENT_ID) || cookies.clientId || "";
-  const jwtClientId = cleanAuthorization
-    ? extractUserIdFromJwt(cleanAuthorization)
-    : "";
-  const clientId = jwtClientId || headerClientId;
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    [REQUEST_HEADER_API_KEY]: apiKey,
-  };
-
-  if (cleanAuthorization) {
-    headers["authorization"] = cleanAuthorization;
-  }
-
-  if (clientId) {
-    headers[REQUEST_HEADER_CLIENT_ID] = clientId;
-  }
-
-  return headers;
-}
-
-function extractArrayFromPayload(payload: any): any[] | null {
-  if (!payload) return null;
-  if (Array.isArray(payload)) return payload;
-  const meta = payload.metadata ?? payload.data ?? payload.result;
-  if (Array.isArray(meta)) return meta;
-  if (meta && typeof meta === "object") {
-    for (const key of ["categories", "category", "list", "items", "docs", "results", "data"]) {
-      if (Array.isArray(meta[key])) return meta[key];
-    }
-  }
-  return null;
-}
-
-function getCategoryItemKey(item: any): string {
+function getCategoryItemKey(item: Record<string, unknown>): string {
   return String(
-    item?._id ??
-      item?.category_id ??
-      item?.id ??
-      item?.category_slug ??
-      item?.category_name ??
+    item._id ??
+      item.category_id ??
+      item.id ??
+      item.category_slug ??
+      item.category_name ??
       JSON.stringify(item),
   );
 }
 
-function mergeCategoryChildren(children1?: any[], children2?: any[]): any[] | undefined {
-  if (!children1 && !children2) return undefined;
-  if (!children2 || children2.length === 0) return children1;
-  if (!children1 || children1.length === 0) return children2;
+function mergeCategoryChildren(
+  children1?: unknown[],
+  children2?: unknown[],
+): Record<string, unknown>[] | undefined {
+  const list1 = Array.isArray(children1) ? children1.filter(isRecord) : null;
+  const list2 = Array.isArray(children2) ? children2.filter(isRecord) : null;
+  if (!list1 && !list2) return undefined;
+  if (!list2 || list2.length === 0) return list1 ?? undefined;
+  if (!list1 || list1.length === 0) return list2;
 
-  const childMap = new Map<string, any>();
-  for (const c of children1) {
-    if (c && typeof c === "object") {
-      childMap.set(getCategoryItemKey(c), c);
-    }
+  const childMap = new Map<string, Record<string, unknown>>();
+  for (const c of list1) {
+    childMap.set(getCategoryItemKey(c), c);
   }
-  for (const c of children2) {
-    if (c && typeof c === "object") {
-      const k = getCategoryItemKey(c);
-      const existing = childMap.get(k);
-      if (existing) {
-        childMap.set(k, {
-          ...existing,
-          ...c,
-          category_active:
-            c.category_active !== undefined
-              ? c.category_active
-              : existing.category_active,
-          children: mergeCategoryChildren(existing.children, c.children),
-        });
-      } else {
-        childMap.set(k, c);
-      }
+  for (const c of list2) {
+    const k = getCategoryItemKey(c);
+    const existing = childMap.get(k);
+    if (existing) {
+      childMap.set(k, {
+        ...existing,
+        ...c,
+        category_active:
+          c.category_active !== undefined
+            ? c.category_active
+            : existing.category_active,
+        children: mergeCategoryChildren(
+          existing.children as unknown[] | undefined,
+          c.children as unknown[] | undefined,
+        ),
+      });
+    } else {
+      childMap.set(k, c);
     }
   }
   return Array.from(childMap.values());
 }
 
-function mergeCategoryPayloads(primary: any, secondary: any): any {
-  const arr1 = extractArrayFromPayload(primary);
-  const arr2 = extractArrayFromPayload(secondary);
+function mergeCategoryPayloads(primary: unknown, secondary: unknown): unknown {
+  const arr1 = extractArrayByKeys(primary, CATEGORY_LIST_KEYS);
+  const arr2 = extractArrayByKeys(secondary, CATEGORY_LIST_KEYS);
   if (!arr1 && !arr2) return primary ?? secondary;
   if (!arr2 || arr2.length === 0) return primary;
   if (!arr1 || arr1.length === 0) return secondary;
 
-  const keys1 = new Set(
-    arr1.filter((i) => i && typeof i === "object").map(getCategoryItemKey),
-  );
-  const keys2 = new Set(
-    arr2.filter((i) => i && typeof i === "object").map(getCategoryItemKey),
-  );
+  const keys1 = new Set(arr1.map(getCategoryItemKey));
+  const keys2 = new Set(arr2.map(getCategoryItemKey));
 
-  const byKey2 = new Map<string, any>();
+  const byKey2 = new Map<string, Record<string, unknown>>();
   for (const item of arr2) {
-    if (item && typeof item === "object") {
-      byKey2.set(getCategoryItemKey(item), item);
-    }
+    byKey2.set(getCategoryItemKey(item), item);
   }
 
   const seen = new Set<string>();
-  const merged: any[] = [];
+  const merged: Record<string, unknown>[] = [];
 
   for (const item of arr1) {
-    if (!item || typeof item !== "object") continue;
     const key = getCategoryItemKey(item);
-    if (!seen.has(key)) {
-      seen.add(key);
-      const matchedInSecondary = byKey2.get(key);
-      const explicitActive =
-        item.category_active !== undefined
-          ? item.category_active
-          : matchedInSecondary?.category_active !== undefined
-            ? matchedInSecondary.category_active
-            : undefined;
-      const inferredActive =
-        explicitActive !== undefined
-          ? explicitActive
-          : keys2.has(key) && keys1.size > keys2.size
-            ? false
-            : undefined;
+    if (seen.has(key)) continue;
+    seen.add(key);
 
-      const mergedChildren = mergeCategoryChildren(
-        item.children,
-        matchedInSecondary?.children,
-      );
+    const matchedInSecondary = byKey2.get(key);
+    const explicitActive =
+      item.category_active !== undefined
+        ? item.category_active
+        : matchedInSecondary?.category_active;
+    const inferredActive =
+      explicitActive !== undefined
+        ? explicitActive
+        : keys2.has(key) && keys1.size > keys2.size
+          ? false
+          : undefined;
 
-      merged.push({
-        ...item,
-        ...(inferredActive !== undefined
-          ? { category_active: inferredActive }
-          : {}),
-        ...(mergedChildren ? { children: mergedChildren } : {}),
-      });
-    }
+    const mergedChildren = mergeCategoryChildren(
+      item.children as unknown[] | undefined,
+      matchedInSecondary?.children as unknown[] | undefined,
+    );
+
+    merged.push({
+      ...item,
+      ...(inferredActive !== undefined
+        ? { category_active: inferredActive }
+        : {}),
+      ...(mergedChildren ? { children: mergedChildren } : {}),
+    });
   }
 
   for (const item of arr2) {
-    if (!item || typeof item !== "object") continue;
     const key = getCategoryItemKey(item);
-    if (!seen.has(key)) {
-      seen.add(key);
-      const inferredActive =
-        item.category_active !== undefined
-          ? item.category_active
-          : !keys1.has(key)
-            ? false
-            : undefined;
-      merged.push({
-        ...item,
-        ...(inferredActive !== undefined
-          ? { category_active: inferredActive }
-          : {}),
-      });
-    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const inferredActive =
+      item.category_active !== undefined
+        ? item.category_active
+        : !keys1.has(key)
+          ? false
+          : undefined;
+    merged.push({
+      ...item,
+      ...(inferredActive !== undefined
+        ? { category_active: inferredActive }
+        : {}),
+    });
   }
 
   if (Array.isArray(primary)) return merged;
-  if (primary && typeof primary === "object") {
+  if (isRecord(primary)) {
     if (Array.isArray(primary.metadata)) {
       return { ...primary, metadata: merged };
     }
     if (Array.isArray(primary.data)) {
       return { ...primary, data: merged };
     }
-    if (primary.metadata && typeof primary.metadata === "object") {
-      for (const key of ["categories", "category", "list", "items", "docs", "results", "data"]) {
+    if (isRecord(primary.metadata)) {
+      for (const key of CATEGORY_LIST_KEYS) {
         if (Array.isArray(primary.metadata[key])) {
           return {
             ...primary,
@@ -226,7 +164,7 @@ function mergeCategoryPayloads(primary: any, secondary: any): any {
     }
   }
   return {
-    ...(primary && typeof primary === "object" ? primary : {}),
+    ...(isRecord(primary) ? primary : {}),
     metadata: merged,
   };
 }
@@ -235,7 +173,7 @@ async function fetchUpstreamCategoryList(
   upstreamUrl: string,
   headers: Record<string, string>,
   params?: Record<string, unknown>,
-): Promise<any> {
+): Promise<unknown> {
   const apiKeyOnlyHeaders: Record<string, string> = {
     "Content-Type": "application/json",
     [REQUEST_HEADER_API_KEY]: headers[REQUEST_HEADER_API_KEY],
@@ -249,10 +187,12 @@ async function fetchUpstreamCategoryList(
     });
     return data;
   } catch (getErr: unknown) {
-    const status = (getErr as { response?: { status?: number } })?.response
-      ?.status;
+    const status = getHttpErrorStatus(getErr);
 
-    if (headers.authorization && (status === 401 || status === 403 || status === 500)) {
+    if (
+      headers.authorization &&
+      (status === 401 || status === 403 || status === 500)
+    ) {
       try {
         const { data: publicGetResponse } = await axios.get(upstreamUrl, {
           headers: apiKeyOnlyHeaders,
@@ -279,21 +219,12 @@ async function fetchUpstreamCategoryList(
 
 export async function GET(req: Request): Promise<Response> {
   try {
-    if (!API_NEXT) {
-      return NextResponse.json(
-        { message: "Server misconfiguration: NEXT_PUBLIC_API_URL not set" },
-        { status: 500 },
-      );
-    }
+    const upstreamBase = getUpstreamBaseUrl();
+    if (!upstreamBase) return createMisconfiguredResponse();
 
-    const { searchParams } = new URL(req.url);
+    const { searchParams, queryObj } = parseSearchParamsObject(req.url);
     const hasExplicitActiveParam = searchParams.has("category_active");
-    const queryObj: Record<string, unknown> = {};
-    searchParams.forEach((val, key) => {
-      queryObj[key] = val === "false" ? false : val === "true" ? true : val;
-    });
-
-    const upstreamBaseUrl = `${API_NEXT}/v1/api/category/all/list`;
+    const upstreamBaseUrl = `${upstreamBase}/v1/api/category/all/list`;
     const headers = buildUpstreamHeaders(req);
 
     if (hasExplicitActiveParam) {
@@ -305,7 +236,6 @@ export async function GET(req: Request): Promise<Response> {
       return NextResponse.json(dataResponse);
     }
 
-    // Fetch both default and category_active=false so inactive categories are always included
     const [defaultRes, inactiveRes] = await Promise.allSettled([
       fetchUpstreamCategoryList(upstreamBaseUrl, headers, queryObj),
       fetchUpstreamCategoryList(upstreamBaseUrl, headers, {
@@ -314,7 +244,10 @@ export async function GET(req: Request): Promise<Response> {
       }),
     ]);
 
-    if (defaultRes.status === "fulfilled" && inactiveRes.status === "fulfilled") {
+    if (
+      defaultRes.status === "fulfilled" &&
+      inactiveRes.status === "fulfilled"
+    ) {
       return NextResponse.json(
         mergeCategoryPayloads(defaultRes.value, inactiveRes.value),
       );
@@ -328,54 +261,25 @@ export async function GET(req: Request): Promise<Response> {
 
     throw defaultRes.reason;
   } catch (error: unknown) {
-    const normalized = handleAxiosError(error);
-
-    return NextResponse.json(
-      {
-        message: normalized.message,
-        errors: normalized.errors,
-      },
-      { status: normalized.status },
-    );
+    return createProxyErrorResponse(error);
   }
 }
 
 export async function POST(req: Request): Promise<Response> {
   try {
-    if (!API_NEXT) {
-      return NextResponse.json(
-        { message: "Server misconfiguration: NEXT_PUBLIC_API_URL not set" },
-        { status: 500 },
-      );
-    }
+    const upstreamBase = getUpstreamBaseUrl();
+    if (!upstreamBase) return createMisconfiguredResponse();
 
-    let body: Record<string, unknown> = {};
-    try {
-      body = await req.json();
-    } catch {
-      body = {};
-    }
-
+    const body = await safeParseJsonBody(req);
     const headers = buildUpstreamHeaders(req);
 
-    const { data: dataResponse } = await axios.get(
-      `${API_NEXT}/v1/api/category/all/list`,
-      {
-        headers,
-        params: body,
-      },
-    );
+    const { data } = await axios.get(`${upstreamBase}/v1/api/category/all/list`, {
+      headers,
+      params: body,
+    });
 
-    return NextResponse.json(dataResponse);
+    return NextResponse.json(data);
   } catch (error: unknown) {
-    const normalized = handleAxiosError(error);
-
-    return NextResponse.json(
-      {
-        message: normalized.message,
-        errors: normalized.errors,
-      },
-      { status: normalized.status },
-    );
+    return createProxyErrorResponse(error);
   }
 }

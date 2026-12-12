@@ -1,4 +1,5 @@
 import ApiService from "./ApiService";
+import { getApiKeyHeaders } from "./BaseService";
 import {
   Product,
   ProductStatus,
@@ -6,14 +7,19 @@ import {
   SpuSkuItem,
   SpuVariationGroup,
 } from "@/types/product";
-import { safeExtractString, extractIdString } from "./CategoryService";
 import {
-  NEXT_PUBLIC_API_KEY,
-  REQUEST_HEADER_API_KEY,
-} from "@/constants/api/api.constant";
+  extractArrayByKeys,
+  extractIdString,
+  extractMetadataObject,
+  isRecord,
+  OBJECT_ID_REGEX,
+  safeExtractString,
+  slugify,
+} from "@/lib/utils/extract";
 
 export const NEXT_DRAFTED_SPU_LIST_ENDPOINT = "/api/product/spu/drafted/list";
-export const NEXT_PUBLISHED_SPU_LIST_ENDPOINT = "/api/product/spu/published/list";
+export const NEXT_PUBLISHED_SPU_LIST_ENDPOINT =
+  "/api/product/spu/published/list";
 export const NEXT_CREATE_SPU_ENDPOINT = "/api/product/spu/create";
 export const NEXT_UPDATE_SPU_ENDPOINT = "/api/product/spu/update";
 export const NEXT_PUBLISH_SPU_ENDPOINT = "/api/product/spu/publish";
@@ -21,6 +27,21 @@ export const NEXT_UNPUBLISH_SPU_ENDPOINT = "/api/product/spu/unpublish";
 
 export const DEFAULT_SPU_VARIATION_IMAGE =
   "https://res.cloudinary.com/dgincjt1i/image/upload/v1751873400/Image-not-found_qxnjwm.png";
+
+const DEFAULT_THUMB =
+  "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=300&q=80";
+
+const SPU_LIST_KEYS = [
+  "spus",
+  "products",
+  "items",
+  "list",
+  "results",
+  "docs",
+  "data",
+  "drafts",
+  "published",
+] as const;
 
 export interface CreateSpuPayload {
   product_name: string;
@@ -50,41 +71,21 @@ export const EXAMPLE_CREATE_SPU_PAYLOAD: CreateSpuPayload = {
     {
       label: "color",
       value: [
-        {
-          label: "Red",
-          value: "red",
-          image: DEFAULT_SPU_VARIATION_IMAGE,
-        },
-        {
-          label: "Green",
-          value: "green",
-          image: DEFAULT_SPU_VARIATION_IMAGE,
-        },
+        { label: "Red", value: "red", image: DEFAULT_SPU_VARIATION_IMAGE },
+        { label: "Green", value: "green", image: DEFAULT_SPU_VARIATION_IMAGE },
       ],
     },
     {
       label: "size",
       value: [
-        {
-          label: "S",
-          value: "s",
-          image: DEFAULT_SPU_VARIATION_IMAGE,
-        },
-        {
-          label: "M",
-          value: "m",
-          image: DEFAULT_SPU_VARIATION_IMAGE,
-        },
+        { label: "S", value: "s", image: DEFAULT_SPU_VARIATION_IMAGE },
+        { label: "M", value: "m", image: DEFAULT_SPU_VARIATION_IMAGE },
       ],
     },
     {
       label: "material",
       value: [
-        {
-          label: "Wood",
-          value: "wood",
-          image: DEFAULT_SPU_VARIATION_IMAGE,
-        },
+        { label: "Wood", value: "wood", image: DEFAULT_SPU_VARIATION_IMAGE },
         {
           label: "Inox 304",
           value: "inox-304",
@@ -114,9 +115,7 @@ export function generateCartesianSkuList(
   const validGroups = variations.filter(
     (g) => g.label.trim() && Array.isArray(g.value) && g.value.length > 0,
   );
-  if (validGroups.length === 0) {
-    return [];
-  }
+  if (validGroups.length === 0) return [];
 
   const existingMap = new Map<string, SpuSkuItem>();
   if (Array.isArray(existingSkuList)) {
@@ -141,35 +140,96 @@ export function generateCartesianSkuList(
   helper(0, []);
 
   return combinations.map((tierIdx) => {
-    const key = tierIdx.join(",");
-    const existing = existingMap.get(key);
+    const existing = existingMap.get(tierIdx.join(","));
     return {
       sku_tier_idx: tierIdx,
-      sku_price: existing ? Number(existing.sku_price) : Number(defaultPrice) || 0,
-      sku_stock: existing ? Number(existing.sku_stock) : Number(defaultStock) || 0,
+      sku_price: existing
+        ? Number(existing.sku_price)
+        : Number(defaultPrice) || 0,
+      sku_stock: existing
+        ? Number(existing.sku_stock)
+        : Number(defaultStock) || 0,
     };
   });
 }
 
-export function buildCreateSpuPayload(product: Partial<Product>): CreateSpuPayload {
+function buildAttributesPayload(
+  rawAttr?: SpuProductAttributes,
+): SpuProductAttributes {
+  const defaultAttrs: SpuProductAttributes = {
+    attribute_id: 200000,
+    attribute_value: [{ value_id: 1, name: "Tiêu chuẩn" }],
+    items: [],
+  };
+  if (!rawAttr) return defaultAttrs;
+
+  if (
+    typeof rawAttr.attribute_id === "number" &&
+    Array.isArray(rawAttr.attribute_value)
+  ) {
+    const mappedValues = rawAttr.attribute_value.map((v) => ({
+      value_id: Number(v.value_id),
+      ...(v.name ? { name: safeExtractString(v.name, "") } : {}),
+    }));
+    return {
+      attribute_id: Number(rawAttr.attribute_id),
+      attribute_value:
+        mappedValues.length > 0
+          ? mappedValues
+          : [{ value_id: 1, name: "Tiêu chuẩn" }],
+      ...(rawAttr.name
+        ? { name: safeExtractString(rawAttr.name, "") }
+        : {}),
+      ...(Array.isArray(rawAttr.items) ? { items: rawAttr.items } : {}),
+    };
+  }
+
+  if (Array.isArray(rawAttr.items) && rawAttr.items.length > 0) {
+    const first = rawAttr.items[0];
+    const mappedValues = Array.isArray(first.attribute_value)
+      ? first.attribute_value.map((v) => ({
+          value_id: Number(v.value_id),
+          ...(v.name ? { name: safeExtractString(v.name, "") } : {}),
+        }))
+      : [];
+    return {
+      attribute_id: Number(first.attribute_id) || 200000,
+      ...(first.name ? { name: safeExtractString(first.name, "") } : {}),
+      attribute_value:
+        mappedValues.length > 0
+          ? mappedValues
+          : [{ value_id: 1, name: "Tiêu chuẩn" }],
+      items: rawAttr.items,
+    };
+  }
+
+  return defaultAttrs;
+}
+
+export function buildCreateSpuPayload(
+  product: Partial<Product>,
+): CreateSpuPayload {
   const price = Number(product.price) || 0;
   const stock = Number(product.stock) || 10;
 
   const product_variations: SpuVariationGroup[] =
-    Array.isArray(product.product_variations) && product.product_variations.length > 0
+    Array.isArray(product.product_variations) &&
+    product.product_variations.length > 0
       ? product.product_variations.map((g) => ({
           label: safeExtractString(g.label, "Tier"),
           value: Array.isArray(g.value)
             ? g.value.map((opt) => ({
                 label: safeExtractString(opt.label, ""),
                 value: safeExtractString(opt.value, ""),
-                image: safeExtractString(opt.image, DEFAULT_SPU_VARIATION_IMAGE),
+                image: safeExtractString(
+                  opt.image,
+                  DEFAULT_SPU_VARIATION_IMAGE,
+                ),
               }))
             : [],
         }))
       : EXAMPLE_CREATE_SPU_PAYLOAD.product_variations;
 
-  const OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/;
   const sku_list: SpuSkuItem[] =
     Array.isArray(product.sku_list) && product.sku_list.length > 0
       ? product.sku_list.map((item) => ({
@@ -179,67 +239,13 @@ export function buildCreateSpuPayload(product: Partial<Product>): CreateSpuPaylo
           sku_price: Math.max(Number(item.sku_price) || 0, price || 1),
           sku_stock: Math.max(Number(item.sku_stock) || 0, 0),
         }))
-      : generateCartesianSkuList(product_variations, price || 50, stock || 10);
+      : generateCartesianSkuList(
+          product_variations,
+          price || 50,
+          stock || 10,
+        );
 
-  let product_attributes: SpuProductAttributes = {
-    attribute_id: 200000,
-    attribute_value: [{ value_id: 1, name: "Tiêu chuẩn" }],
-    items: [],
-  };
-
-  if (product.product_attributes) {
-    if (
-      typeof product.product_attributes.attribute_id === "number" &&
-      Array.isArray(product.product_attributes.attribute_value)
-    ) {
-      const mappedValues = product.product_attributes.attribute_value.map((v) => ({
-        value_id: Number(v.value_id),
-        ...(v.name ? { name: safeExtractString(v.name, "") } : {}),
-      }));
-      product_attributes = {
-        attribute_id: Number(product.product_attributes.attribute_id),
-        attribute_value:
-          mappedValues.length > 0
-            ? mappedValues
-            : [{ value_id: 1, name: "Tiêu chuẩn" }],
-        ...(product.product_attributes.name
-          ? { name: safeExtractString(product.product_attributes.name, "") }
-          : {}),
-        ...(Array.isArray(product.product_attributes.items)
-          ? { items: product.product_attributes.items }
-          : {}),
-      };
-    } else if (
-      Array.isArray(product.product_attributes.items)
-    ) {
-      if (product.product_attributes.items.length > 0) {
-        const first = product.product_attributes.items[0];
-        const mappedValues = Array.isArray(first.attribute_value)
-          ? first.attribute_value.map((v) => ({
-              value_id: Number(v.value_id),
-              ...(v.name ? { name: safeExtractString(v.name, "") } : {}),
-            }))
-          : [];
-        product_attributes = {
-          attribute_id: Number(first.attribute_id) || 200000,
-          ...(first.name ? { name: safeExtractString(first.name, "") } : {}),
-          attribute_value:
-            mappedValues.length > 0
-              ? mappedValues
-              : [{ value_id: 1, name: "Tiêu chuẩn" }],
-          items: product.product_attributes.items,
-        };
-      } else {
-        product_attributes = {
-          attribute_id: 200000,
-          attribute_value: [{ value_id: 1, name: "Tiêu chuẩn" }],
-          items: [],
-        };
-      }
-    }
-  }
-
-  const rawCatList = Array.isArray(product.product_category)
+  const rawCatList: unknown[] = Array.isArray(product.product_category)
     ? product.product_category
     : product.categoryId
       ? [product.categoryId]
@@ -247,16 +253,16 @@ export function buildCreateSpuPayload(product: Partial<Product>): CreateSpuPaylo
   const product_category: string[] = rawCatList
     .map((item) => {
       if (item === null || item === undefined) return "";
-      if (typeof item === "object") {
+      if (isRecord(item)) {
         return (
           extractIdString(item) ||
-          safeExtractString((item as any).name || (item as any).category_name, "")
+          safeExtractString(item.name ?? item.category_name, "")
         );
       }
       const s = String(item).trim();
       return s === "[object Object]" ? "" : s;
     })
-    .filter((s): s is string => Boolean(s && s !== "[object Object]" && OBJECT_ID_REGEX.test(s)));
+    .filter((s): s is string => Boolean(s && OBJECT_ID_REGEX.test(s)));
 
   const product_name =
     safeExtractString(product.name, "Sản phẩm SPU mới").trim() ||
@@ -267,24 +273,19 @@ export function buildCreateSpuPayload(product: Partial<Product>): CreateSpuPaylo
       ? rawThumb
       : DEFAULT_SPU_VARIATION_IMAGE;
   const product_description = (
-    safeExtractString(
-      product.description || product.shortDescription,
-      "",
-    ) || `<p>${product_name}</p>`
+    safeExtractString(product.description || product.shortDescription, "") ||
+    `<p>${product_name}</p>`
   ).trim();
 
-  const rawBrand = product.product_brand ?? product.brand ?? "131820";
-  const product_brand = (
-    typeof rawBrand === "object" && rawBrand !== null
+  const rawBrand: unknown = product.product_brand ?? product.brand ?? "131820";
+  const product_brand =
+    (isRecord(rawBrand)
       ? safeExtractString(
-          (rawBrand as any).name ||
-            (rawBrand as any)._id ||
-            (rawBrand as any).id ||
-            (rawBrand as any).brand_name,
+          rawBrand.name ?? rawBrand._id ?? rawBrand.id ?? rawBrand.brand_name,
           "131820",
         )
       : safeExtractString(rawBrand, "131820")
-  ).trim() || "131820";
+    ).trim() || "131820";
 
   return {
     product_name,
@@ -293,48 +294,92 @@ export function buildCreateSpuPayload(product: Partial<Product>): CreateSpuPaylo
     product_price: price,
     product_brand,
     product_category,
-    product_attributes,
+    product_attributes: buildAttributesPayload(product.product_attributes),
     product_variations,
     sku_list,
+  };
+}
+
+function resolveSpuTargetIds(productOrId: Product | string): {
+  primaryId: string;
+  fallbackId?: string;
+} {
+  if (typeof productOrId !== "object" || productOrId === null) {
+    return { primaryId: String(productOrId || "").trim() };
+  }
+
+  const primaryId = String(
+    productOrId.product_id ||
+      productOrId.id ||
+      productOrId.spu_id ||
+      productOrId.sku ||
+      "",
+  ).trim();
+
+  const fallbackId = String(
+    productOrId.spu_id ||
+      productOrId.id ||
+      productOrId.product_id ||
+      (productOrId.sku && !productOrId.sku.startsWith("SPU-")
+        ? productOrId.sku
+        : "") ||
+      "",
+  ).trim();
+
+  return {
+    primaryId,
+    fallbackId: fallbackId && fallbackId !== primaryId ? fallbackId : undefined,
+  };
+}
+
+function buildSpuActionData(
+  primaryId: string,
+  fallbackId?: string,
+  extra?: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    product_id: primaryId,
+    ...(fallbackId
+      ? { fallback_id: fallbackId, spu_id: fallbackId, _id: fallbackId }
+      : {}),
+    ...(extra || {}),
   };
 }
 
 export async function apiCreateSpu(
   payload: CreateSpuPayload | Record<string, unknown>,
 ) {
-  return ApiService.fetchData<Record<string, any>>({
+  return ApiService.fetchData<Record<string, unknown>>({
     url: "/product/spu/create",
     method: "post",
     data: payload,
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    headers: getApiKeyHeaders(),
   });
 }
 
-export function extractCreatedSpu(data: any): Record<string, any> | null {
-  if (!data || typeof data !== "object") return null;
-  const metadata = data.metadata ?? data.data ?? data.result ?? data;
-  if (!metadata || typeof metadata !== "object") return null;
+export function extractCreatedSpu(
+  data: unknown,
+): Record<string, unknown> | null {
+  const metadata = extractMetadataObject(data);
+  if (!metadata) return null;
 
-  if (metadata.spu && typeof metadata.spu === "object") {
-    return metadata.spu as Record<string, any>;
-  }
-  if (metadata.product && typeof metadata.product === "object") {
-    return metadata.product as Record<string, any>;
-  }
-  if (metadata._id || metadata.product_id || metadata.product_name || metadata.spu_id) {
-    return metadata as Record<string, any>;
+  if (isRecord(metadata.spu)) return metadata.spu;
+  if (isRecord(metadata.product)) return metadata.product;
+  if (
+    metadata._id ||
+    metadata.product_id ||
+    metadata.product_name ||
+    metadata.spu_id
+  ) {
+    return metadata;
   }
   return null;
 }
 
 export function buildUpdateSpuPayload(
-  product: Partial<Product> & Record<string, any>,
+  product: Partial<Product> & Record<string, unknown>,
 ): Record<string, unknown> {
   const basePayload = buildCreateSpuPayload(product);
-
   const primaryId = safeExtractString(
     product.product_id || product.spu_id || product.id || product._id,
     "",
@@ -357,54 +402,27 @@ export async function apiUpdateSpu(
   productOrId: Product | string,
   payload?: Partial<Product> | Record<string, unknown>,
 ) {
-  const isProductObj = typeof productOrId === "object" && productOrId !== null;
-  const primaryId = isProductObj
-    ? String(
-        productOrId.product_id ||
-          productOrId.id ||
-          productOrId.spu_id ||
-          productOrId.sku ||
-          "",
-      ).trim()
-    : String(productOrId || "").trim();
-
-  const fallbackId = isProductObj
-    ? String(
-        productOrId.spu_id ||
-          productOrId.id ||
-          productOrId.product_id ||
-          (productOrId.sku && !productOrId.sku.startsWith("SPU-")
-            ? productOrId.sku
-            : "") ||
-          "",
-      ).trim()
-    : undefined;
-
+  const { primaryId, fallbackId } = resolveSpuTargetIds(productOrId);
   const dataPayload =
     payload && "product_name" in payload
       ? payload
       : payload
-        ? buildUpdateSpuPayload(payload as Partial<Product>)
+        ? buildUpdateSpuPayload(
+            payload as Partial<Product> & Record<string, unknown>,
+          )
         : {};
 
-  return ApiService.fetchData<Record<string, any>>({
+  return ApiService.fetchData<Record<string, unknown>>({
     url: `/product/spu/update/${encodeURIComponent(primaryId)}`,
     method: "patch",
-    data: {
-      product_id: primaryId,
-      ...(fallbackId && fallbackId !== primaryId
-        ? { fallback_id: fallbackId, spu_id: fallbackId, _id: fallbackId }
-        : {}),
-      ...(dataPayload || {}),
-    },
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    data: buildSpuActionData(primaryId, fallbackId, dataPayload),
+    headers: getApiKeyHeaders(),
   });
 }
 
-export function extractUpdatedSpu(data: any): Record<string, any> | null {
+export function extractUpdatedSpu(
+  data: unknown,
+): Record<string, unknown> | null {
   return extractCreatedSpu(data);
 }
 
@@ -421,43 +439,12 @@ export async function apiPublishSpu(
   productOrId: Product | string,
   payload?: Record<string, unknown>,
 ) {
-  const isProductObj = typeof productOrId === "object" && productOrId !== null;
-  const primaryId = isProductObj
-    ? String(
-        productOrId.product_id ||
-          productOrId.id ||
-          productOrId.spu_id ||
-          productOrId.sku ||
-          "",
-      ).trim()
-    : String(productOrId || "").trim();
-
-  const fallbackId = isProductObj
-    ? String(
-        productOrId.spu_id ||
-          productOrId.id ||
-          productOrId.product_id ||
-          (productOrId.sku && !productOrId.sku.startsWith("SPU-")
-            ? productOrId.sku
-            : "") ||
-          "",
-      ).trim()
-    : undefined;
-
-  return ApiService.fetchData<Record<string, any>>({
+  const { primaryId, fallbackId } = resolveSpuTargetIds(productOrId);
+  return ApiService.fetchData<Record<string, unknown>>({
     url: `/product/spu/publish/${encodeURIComponent(primaryId)}`,
     method: "post",
-    data: {
-      product_id: primaryId,
-      ...(fallbackId && fallbackId !== primaryId
-        ? { fallback_id: fallbackId, spu_id: fallbackId, _id: fallbackId }
-        : {}),
-      ...(payload || {}),
-    },
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    data: buildSpuActionData(primaryId, fallbackId, payload),
+    headers: getApiKeyHeaders(),
   });
 }
 
@@ -465,106 +452,52 @@ export async function apiUnpublishSpu(
   productOrId: Product | string,
   payload?: Record<string, unknown>,
 ) {
-  const isProductObj = typeof productOrId === "object" && productOrId !== null;
-  const primaryId = isProductObj
-    ? String(
-        productOrId.product_id ||
-          productOrId.id ||
-          productOrId.spu_id ||
-          productOrId.sku ||
-          "",
-      ).trim()
-    : String(productOrId || "").trim();
-
-  const fallbackId = isProductObj
-    ? String(
-        productOrId.spu_id ||
-          productOrId.id ||
-          productOrId.product_id ||
-          (productOrId.sku && !productOrId.sku.startsWith("SPU-")
-            ? productOrId.sku
-            : "") ||
-          "",
-      ).trim()
-    : undefined;
-
-  return ApiService.fetchData<Record<string, any>>({
+  const { primaryId, fallbackId } = resolveSpuTargetIds(productOrId);
+  return ApiService.fetchData<Record<string, unknown>>({
     url: `/product/spu/unpublish/${encodeURIComponent(primaryId)}`,
     method: "post",
-    data: {
-      product_id: primaryId,
-      ...(fallbackId && fallbackId !== primaryId
-        ? { fallback_id: fallbackId, spu_id: fallbackId, _id: fallbackId }
-        : {}),
-      ...(payload || {}),
-    },
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    data: buildSpuActionData(primaryId, fallbackId, payload),
+    headers: getApiKeyHeaders(),
   });
 }
 
 export async function apiGetDraftedSpuList(params?: Record<string, unknown>) {
-  return ApiService.fetchData<Record<string, any>>({
+  return ApiService.fetchData<Record<string, unknown>>({
     url: "/product/spu/drafted/list",
     method: "get",
     params,
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    headers: getApiKeyHeaders(),
   });
 }
 
 export async function apiGetPublishedSpuList(params?: Record<string, unknown>) {
-  return ApiService.fetchData<Record<string, any>>({
+  return ApiService.fetchData<Record<string, unknown>>({
     url: "/product/spu/published/list",
     method: "get",
     params,
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    headers: getApiKeyHeaders(),
   });
 }
 
-export function extractSpuArray(data: any): Record<string, any>[] | null {
-  if (!data) return null;
-  if (Array.isArray(data)) return data;
+export function extractSpuArray(
+  data: unknown,
+): Record<string, unknown>[] | null {
+  const direct = extractArrayByKeys(data, SPU_LIST_KEYS);
+  if (direct) return direct;
 
-  const metadata = data.metadata ?? data.data ?? data.result;
-  if (Array.isArray(metadata)) return metadata;
-
-  if (metadata && typeof metadata === "object") {
-    const candidateKeys = [
-      "spus",
-      "products",
-      "items",
-      "list",
-      "results",
-      "docs",
-      "data",
-      "drafts",
-      "published",
-    ];
-    for (const key of candidateKeys) {
-      if (Array.isArray(metadata[key])) {
-        return metadata[key];
-      }
-    }
-    for (const val of Object.values(metadata)) {
-      if (Array.isArray(val)) {
-        return val as Record<string, any>[];
+  if (isRecord(data)) {
+    const metadata = data.metadata ?? data.data ?? data.result;
+    if (isRecord(metadata)) {
+      for (const val of Object.values(metadata)) {
+        if (Array.isArray(val)) {
+          return val.filter(isRecord);
+        }
       }
     }
   }
 
   return null;
 }
-
-const DEFAULT_THUMB =
-  "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=300&q=80";
 
 function resolveThumbnail(rawThumb: unknown): string {
   if (typeof rawThumb === "string" && rawThumb.trim()) {
@@ -582,7 +515,7 @@ function resolveThumbnail(rawThumb: unknown): string {
 }
 
 export function mapSpuToProduct(
-  spu: Record<string, any>,
+  spu: Record<string, unknown>,
   idx = 0,
   defaultStatus: ProductStatus = "draft",
 ): Product {
@@ -610,6 +543,7 @@ export function mapSpuToProduct(
       : spu.isDraft === true
         ? "draft"
         : defaultStatus;
+
   const name = String(
     spu.product_name ||
       spu.spu_name ||
@@ -618,13 +552,7 @@ export function mapSpuToProduct(
       (resolvedStatus === "active" ? "Sản phẩm đang bán" : "Sản phẩm nháp"),
   );
   const slug = String(
-    spu.product_slug ||
-      spu.spu_slug ||
-      spu.slug ||
-      name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/(^-|-$)/g, ""),
+    spu.product_slug || spu.spu_slug || spu.slug || slugify(name) || id,
   );
   const price = Number(spu.product_price ?? spu.spu_price ?? spu.price ?? 0);
   const stock = Number(
@@ -649,21 +577,23 @@ export function mapSpuToProduct(
 
   let categoryName = "Chưa phân loại";
   if (Array.isArray(rawCategoryCandidate) && rawCategoryCandidate.length > 0) {
-    const first = rawCategoryCandidate[0];
-    if (typeof first === "object" && first !== null) {
-      categoryName = safeExtractString(
-        first.name || first.category_name || first.title || first.label || first._id,
-        "Chưa phân loại",
-      );
-    } else {
-      categoryName = safeExtractString(first, "Chưa phân loại");
-    }
-  } else if (typeof rawCategoryCandidate === "object" && rawCategoryCandidate !== null) {
+    const first: unknown = rawCategoryCandidate[0];
+    categoryName = isRecord(first)
+      ? safeExtractString(
+          first.name ??
+            first.category_name ??
+            first.title ??
+            first.label ??
+            first._id,
+          "Chưa phân loại",
+        )
+      : safeExtractString(first, "Chưa phân loại");
+  } else if (isRecord(rawCategoryCandidate)) {
     categoryName = safeExtractString(
-      rawCategoryCandidate.name ||
-        rawCategoryCandidate.category_name ||
-        rawCategoryCandidate.title ||
-        rawCategoryCandidate.label ||
+      rawCategoryCandidate.name ??
+        rawCategoryCandidate.category_name ??
+        rawCategoryCandidate.title ??
+        rawCategoryCandidate.label ??
         rawCategoryCandidate._id,
       "Chưa phân loại",
     );
@@ -675,24 +605,23 @@ export function mapSpuToProduct(
   }
 
   const rawCategoryId = spu.categoryId ?? spu.category_id;
-  const extractedCategoryId = extractIdString(rawCategoryId);
   const categoryId =
-    extractedCategoryId ||
+    extractIdString(rawCategoryId) ||
     extractIdString(rawCategoryCandidate) ||
     categoryName;
 
-  const rawCatArray = Array.isArray(spu.product_category)
+  const rawCatArray: unknown[] = Array.isArray(spu.product_category)
     ? spu.product_category
     : Array.isArray(rawCategoryCandidate)
       ? rawCategoryCandidate
       : [categoryName];
   const sanitizedProductCategory: string[] = rawCatArray
-    .map((item: any) => {
+    .map((item) => {
       if (item === null || item === undefined) return "";
-      if (typeof item === "object") {
+      if (isRecord(item)) {
         return (
           extractIdString(item) ||
-          safeExtractString(item.name || item.category_name || item.title, "")
+          safeExtractString(item.name ?? item.category_name ?? item.title, "")
         );
       }
       const str = String(item).trim();
@@ -700,22 +629,31 @@ export function mapSpuToProduct(
     })
     .filter((s): s is string => Boolean(s && s !== "[object Object]"));
 
-  const rawVariations = spu.product_variations || spu.spu_variations || [];
-  const rawAttributes = spu.product_attributes || spu.spu_attributes || {};
+  const rawVariations = Array.isArray(spu.product_variations)
+    ? spu.product_variations
+    : Array.isArray(spu.spu_variations)
+      ? spu.spu_variations
+      : [];
+  const rawAttributes = (
+    isRecord(spu.product_attributes)
+      ? spu.product_attributes
+      : isRecord(spu.spu_attributes)
+        ? spu.spu_attributes
+        : {}
+  ) as SpuProductAttributes;
 
-  const rawBrand =
+  const rawBrand: unknown =
     spu.product_brand ||
     rawAttributes?.brand ||
     rawAttributes?.manufacturer ||
     spu.brand ||
     "NovaShop";
-  const brandName =
-    typeof rawBrand === "object" && rawBrand !== null
-      ? safeExtractString(
-          rawBrand.name || rawBrand.brand_name || rawBrand.title || rawBrand._id,
-          "NovaShop",
-        )
-      : safeExtractString(rawBrand, "NovaShop");
+  const brandName = isRecord(rawBrand)
+    ? safeExtractString(
+        rawBrand.name ?? rawBrand.brand_name ?? rawBrand.title ?? rawBrand._id,
+        "NovaShop",
+      )
+    : safeExtractString(rawBrand, "NovaShop");
 
   const createdAt = spu.createdAt
     ? String(spu.createdAt).split("T")[0]
@@ -729,9 +667,7 @@ export function mapSpuToProduct(
     product_id: rawProductId || rawMongoId || id,
     spu_id: rawMongoId || rawProductId || id,
     sku: String(
-      rawProductId ||
-        spu.sku ||
-        `SPU-${id.slice(-6).toUpperCase()}`,
+      rawProductId || spu.sku || `SPU-${id.slice(-6).toUpperCase()}`,
     ),
     name: safeExtractString(name, `Sản phẩm #${idx + 1}`),
     slug: safeExtractString(slug, id),
@@ -752,7 +688,7 @@ export function mapSpuToProduct(
     product_brand: brandName,
     product_category: sanitizedProductCategory,
     tags: Array.isArray(spu.tags)
-      ? spu.tags
+      ? (spu.tags as string[])
       : resolvedStatus === "active"
         ? ["published", "spu"]
         : ["draft", "spu"],
@@ -769,32 +705,42 @@ export function mapSpuToProduct(
     status: resolvedStatus,
     soldCount: Number(spu.product_sold ?? spu.soldCount ?? 0),
     rating: Number(
-      spu.product_ratingsAverage ?? spu.spu_ratingsAverage ?? spu.rating ?? 4.5,
+      spu.product_ratingsAverage ??
+        spu.spu_ratingsAverage ??
+        spu.rating ??
+        4.5,
     ),
     reviewCount: Number(spu.reviewCount ?? 0),
     revenue: Number(
       spu.revenue ?? Number(spu.product_sold ?? spu.soldCount ?? 0) * price,
     ),
-    hasVariants: Array.isArray(rawVariations) && rawVariations.length > 0,
-    variantAttributes: Array.isArray(rawVariations)
-      ? rawVariations.map((v: any) => ({
-          name: String(v.label || v.name || "Phân loại"),
-          values: Array.isArray(v.value)
-            ? v.value.map((opt: any) =>
-                typeof opt === "object" && opt !== null
-                  ? String(opt.label || opt.value || "")
-                  : String(opt),
-              )
-            : Array.isArray(v.options)
-              ? v.options.map(String)
-              : Array.isArray(v.values)
-                ? v.values.map(String)
-                : [],
-        }))
-      : undefined,
-    channels: Array.isArray(spu.channels) ? spu.channels : ["website"],
+    hasVariants: rawVariations.length > 0,
+    variantAttributes: rawVariations.map((v) => {
+      const grp = isRecord(v) ? v : {};
+      const opts = Array.isArray(grp.value)
+        ? grp.value.map((opt) =>
+            isRecord(opt)
+              ? String(opt.label || opt.value || "")
+              : String(opt),
+          )
+        : Array.isArray(grp.options)
+          ? grp.options.map(String)
+          : Array.isArray(grp.values)
+            ? grp.values.map(String)
+            : [];
+      return {
+        name: String(grp.label || grp.name || "Phân loại"),
+        values: opts,
+      };
+    }),
+    channels: Array.isArray(spu.channels)
+      ? (spu.channels as Product["channels"])
+      : ["website"],
     product_attributes: rawAttributes,
-    product_variations: Array.isArray(rawVariations) ? rawVariations : undefined,
+    product_variations:
+      rawVariations.length > 0
+        ? (rawVariations as SpuVariationGroup[])
+        : undefined,
     createdAt,
     updatedAt,
   };

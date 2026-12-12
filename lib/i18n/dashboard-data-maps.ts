@@ -122,46 +122,37 @@ const LOG_REASON_MAP: Record<string, Record<SupportedLanguage, string>> = {
   },
 };
 
-export function translateCategoryName(name: unknown, lang: SupportedLanguage = 'vi'): string {
-  if (name === null || name === undefined) return '';
-  if (typeof name === 'object') {
-    const obj = name as Record<string, any>;
-    const direct = obj[lang] || obj.vi || obj.name || obj.category_name || obj.title;
-    if (direct && typeof direct === 'string' && direct !== '[object Object]') {
-      return direct;
+function translateMappedValue(
+  value: unknown,
+  map: Record<string, Record<SupportedLanguage, string>>,
+  lang: SupportedLanguage,
+  objectFallbackKeys: readonly string[],
+): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    const candidate = [lang, 'vi', ...objectFallbackKeys]
+      .map((k) => obj[k])
+      .find((v) => typeof v === 'string' && v && v !== '[object Object]');
+    if (typeof candidate === 'string') {
+      return candidate;
     }
   }
-  const str = String(name).trim();
+  const str = String(value).trim();
   if (!str || str === '[object Object]') return '';
-  return CATEGORY_NAME_MAP[str]?.[lang] ?? str;
+  return map[str]?.[lang] ?? str;
+}
+
+export function translateCategoryName(name: unknown, lang: SupportedLanguage = 'vi'): string {
+  return translateMappedValue(name, CATEGORY_NAME_MAP, lang, ['name', 'category_name', 'title']);
 }
 
 export function translateCategoryDesc(desc: unknown, lang: SupportedLanguage = 'vi'): string {
-  if (desc === null || desc === undefined) return '';
-  if (typeof desc === 'object') {
-    const obj = desc as Record<string, any>;
-    const direct = obj[lang] || obj.vi || obj.description || obj.category_description;
-    if (direct && typeof direct === 'string' && direct !== '[object Object]') {
-      return direct;
-    }
-  }
-  const str = String(desc).trim();
-  if (!str || str === '[object Object]') return '';
-  return CATEGORY_DESC_MAP[str]?.[lang] ?? desc;
+  return translateMappedValue(desc, CATEGORY_DESC_MAP, lang, ['description', 'category_description']);
 }
 
 export function translateProductName(name: unknown, lang: SupportedLanguage = 'vi'): string {
-  if (name === null || name === undefined) return '';
-  if (typeof name === 'object') {
-    const obj = name as Record<string, any>;
-    const direct = obj[lang] || obj.vi || obj.name || obj.product_name || obj.title;
-    if (direct && typeof direct === 'string' && direct !== '[object Object]') {
-      return direct;
-    }
-  }
-  const str = String(name).trim();
-  if (!str || str === '[object Object]') return '';
-  return PRODUCT_NAME_MAP[str]?.[lang] ?? str;
+  return translateMappedValue(name, PRODUCT_NAME_MAP, lang, ['name', 'product_name', 'title']);
 }
 
 export function translateLogReason(reason: unknown, lang: SupportedLanguage = 'vi'): string {

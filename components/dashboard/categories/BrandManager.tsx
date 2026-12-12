@@ -68,8 +68,7 @@ export const BrandManager: React.FC<BrandManagerProps> = ({ products }) => {
       const res = await apiGetBrandAllList();
       const rawList = extractBrandArray(res.data);
       if (Array.isArray(rawList)) {
-        const mapped = mapRawBrandList(rawList);
-        dispatch(setBrands(mapped));
+        dispatch(setBrands(mapRawBrandList(rawList)));
       }
     } catch {
       // Keep existing state or fallback
@@ -79,8 +78,22 @@ export const BrandManager: React.FC<BrandManagerProps> = ({ products }) => {
   }, [dispatch]);
 
   useEffect(() => {
-    void fetchBrands();
-  }, [fetchBrands]);
+    let cancelled = false;
+    apiGetBrandAllList()
+      .then((res) => {
+        if (cancelled) return;
+        const rawList = extractBrandArray(res.data);
+        if (Array.isArray(rawList)) {
+          dispatch(setBrands(mapRawBrandList(rawList)));
+        }
+      })
+      .catch(() => {
+        // Keep existing state or fallback
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dispatch]);
 
   const handleDragStart = (e: React.DragEvent, id: string) => {
     e.dataTransfer.setData('text/plain', id);

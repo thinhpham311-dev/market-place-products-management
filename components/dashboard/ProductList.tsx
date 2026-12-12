@@ -8,7 +8,10 @@ import { reorderProducts } from '@/store/slices/productsSlice';
 import { showToast } from '@/store/slices/uiSlice';
 import { Product, ProductCategory, ProductStatus, ProductFilterState } from '@/types/product';
 import { isProductPublished } from '@/services/ProductService';
-import { buildCategoryTree } from '@/services/CategoryService';
+import {
+  buildCategoryTree,
+  matchesProductCategoryKeys,
+} from '@/services/CategoryService';
 import { BulkActionToolbar } from './BulkActionToolbar';
 import { ProductFilterBar } from './product-list/ProductFilterBar';
 import { ProductTableView } from './product-list/ProductTableView';
@@ -185,25 +188,8 @@ export const ProductList: React.FC<ProductListProps> = ({
           if (!matchName && !matchSku && !matchBrand && !matchBarcode) return false;
         }
 
-        if (selectedCategoryKeys) {
-          const matchesCategory =
-            (p.categoryId && selectedCategoryKeys.has(String(p.categoryId))) ||
-            (p.category && (selectedCategoryKeys.has(String(p.category)) || selectedCategoryKeys.has(String(p.category).toLowerCase()))) ||
-            (Array.isArray(p.product_category) &&
-              p.product_category.some((cid) => {
-                if (typeof cid === 'object' && cid !== null) {
-                  const objId = (cid as any).id || (cid as any)._id;
-                  const objName = (cid as any).name || (cid as any).category_name;
-                  return (
-                    (objId && selectedCategoryKeys.has(String(objId))) ||
-                    (objName && (selectedCategoryKeys.has(String(objName)) || selectedCategoryKeys.has(String(objName).toLowerCase())))
-                  );
-                }
-                const s = String(cid).trim();
-                return s && s !== '[object Object]' && (selectedCategoryKeys.has(s) || selectedCategoryKeys.has(s.toLowerCase()));
-              }));
-
-          if (!matchesCategory) return false;
+        if (selectedCategoryKeys && !matchesProductCategoryKeys(p, selectedCategoryKeys)) {
+          return false;
         }
 
         if (filterStatus !== 'all' && p.status !== filterStatus) {
@@ -227,7 +213,7 @@ export const ProductList: React.FC<ProductListProps> = ({
         if (sortBy === 'name') return a.name.localeCompare(b.name);
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       });
-  }, [products, searchQuery, filterCategory, filterStatus, filterStockStatus, sortBy]);
+  }, [products, searchQuery, selectedCategoryKeys, filterStatus, filterStockStatus, sortBy]);
 
   const handleReorderProducts = (sourceId: string, targetId: string) => {
     dispatch(reorderProducts({ sourceId, targetId }));

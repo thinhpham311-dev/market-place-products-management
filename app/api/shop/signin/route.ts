@@ -2,199 +2,96 @@ import axios from "axios";
 import { NextResponse } from "next/server";
 import { setAuthCookies } from "@/lib/auth/authCookies";
 import {
-  NEXT_PUBLIC_API_KEY,
-  REQUEST_HEADER_API_KEY,
-} from "@/constants/api/api.constant";
+  getUpstreamApiKey,
+  getUpstreamBaseUrl,
+  safeParseJsonBody,
+} from "@/lib/api/upstreamProxy";
+import {
+  attachAuthCookiesIfPresent,
+  createMockJwt,
+  DEMO_ACCOUNTS,
+  extractAuthTokensFromUpstream,
+} from "@/lib/api/shopAuth";
+import { isRecord } from "@/lib/utils/extract";
+import { REQUEST_HEADER_API_KEY } from "@/constants/api/api.constant";
 
-const API_NEXT =
-  process.env.NEXT_PUBLIC_API_URL ||
-  process.env.NEXT_PUBLIC_BASE_URL ||
-  process.env.API_URL ||
-  "http://localhost:3055";
-
-interface DemoAccount {
-  email: string;
-  id: string;
-  name: string;
-  role: string;
-  roles: string[];
-  passwords: string[];
-}
-
-const DEMO_ACCOUNTS: DemoAccount[] = [
-  {
-    email: "admin@novashop.vn",
-    id: "66f1a2b3c4d5e6f7a8b9c0d1",
-    name: "Admin Shop (Root)",
-    role: "SUPER_ADMIN",
-    roles: ["SUPER_ADMIN", "admin"],
-    passwords: ["novashop", "123456", "admin123"],
-  },
-  {
-    email: "owneradmin@novashop.vn",
-    id: "66f1a2b3c4d5e6f7a8b9c0d8",
-    name: "Owner Admin",
-    role: "SHOP_OWNER",
-    roles: ["SHOP_OWNER"],
-    passwords: ["novashop", "123456"],
-  },
-  {
-    email: "owner@novashop.vn",
-    id: "66f1a2b3c4d5e6f7a8b9c0d9",
-    name: "Trần Minh (Shop Owner)",
-    role: "SHOP_OWNER",
-    roles: ["SHOP_OWNER", "owner"],
-    passwords: ["novashop", "123456"],
-  },
-  {
-    email: "category@novashop.vn",
-    id: "66f1a2b3c4d5e6f7a8b9c0d4",
-    name: "Category Manager",
-    role: "CATEGORY_MANAGER",
-    roles: ["CATEGORY_MANAGER"],
-    passwords: ["123456", "novashop"],
-  },
-  {
-    email: "catalog@novashop.vn",
-    id: "66f1a2b3c4d5e6f7a8b9c0d5",
-    name: "Catalog Specialist",
-    role: "CATALOG_SPECIALIST",
-    roles: ["CATALOG_SPECIALIST"],
-    passwords: ["123456", "novashop"],
-  },
-  {
-    email: "warehouse@novashop.vn",
-    id: "66f1a2b3c4d5e6f7a8b9c0d2",
-    name: "Trần Minh Kho",
-    role: "Kho vận",
-    roles: ["warehouse", "inventory"],
-    passwords: ["123456", "novashop"],
-  },
-  {
-    email: "sale@novashop.vn",
-    id: "66f1a2b3c4d5e6f7a8b9c0d3",
-    name: "Nhân viên Bán hàng",
-    role: "Sales Staff",
-    roles: ["sale", "pos"],
-    passwords: ["123456", "novashop"],
-  },
-];
-
-function createMockJwt(payload: Record<string, unknown>): string {
-  const header = Buffer.from(
-    JSON.stringify({ alg: "HS256", typ: "JWT" })
-  ).toString("base64url");
-  const body = Buffer.from(
-    JSON.stringify({
-      ...payload,
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60, // 7 days
-    })
-  ).toString("base64url");
-  const signature = Buffer.from("novashop_mock_signature_2026").toString(
-    "base64url"
-  );
-  return `${header}.${body}.${signature}`;
-}
-
-export async function GET(req: Request): Promise<Response> {
-  const apiKey =
-    process.env.NEXT_PUBLIC_API_KEY ||
-    req.headers.get(REQUEST_HEADER_API_KEY) ||
-    NEXT_PUBLIC_API_KEY;
-
+export async function GET(): Promise<Response> {
   return NextResponse.json({
     endpoint: "/api/shop/signin",
     method: "POST",
-    upstream: `${API_NEXT}/v1/api/shop/signin`,
-    headers: {
-      "Content-Type": "application/json",
-      [REQUEST_HEADER_API_KEY]: apiKey,
-    },
+    upstream: `${getUpstreamBaseUrl()}/v1/api/shop/signin`,
   });
 }
 
 export async function POST(req: Request): Promise<Response> {
-  let body: Record<string, unknown> = {};
-  try {
-    body = await req.json();
-  } catch {
+  const body = await safeParseJsonBody(req);
+  if (Object.keys(body).length === 0) {
     return NextResponse.json(
       { message: "Dữ liệu yêu cầu không hợp lệ." },
-      { status: 400 }
+      { status: 400 },
     );
   }
 
-  const rawEmail = typeof body?.email === "string" ? body.email : "";
-  const rawPassword = typeof body?.password === "string" ? body.password : "";
-  const email = rawEmail.trim().toLowerCase();
-  const password = rawPassword.trim();
+  const email =
+    typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password =
+    typeof body.password === "string" ? body.password.trim() : "";
 
   if (!email || !password) {
     return NextResponse.json(
       { message: "Vui lòng nhập đầy đủ email và mật khẩu." },
-      { status: 400 }
+      { status: 400 },
     );
   }
 
-  const apiKey =
-    process.env.NEXT_PUBLIC_API_KEY ||
-    req.headers.get(REQUEST_HEADER_API_KEY) ||
-    NEXT_PUBLIC_API_KEY;
+  const upstreamBase = getUpstreamBaseUrl();
+  const apiKey = getUpstreamApiKey(req);
+  const requestHeaders = {
+    "Content-Type": "application/json",
+    [REQUEST_HEADER_API_KEY]: apiKey,
+  };
 
-  // 1. First, attempt to call upstream backend if available
   let upstreamSucceeded = false;
-  let upstreamData: any = null;
+  let upstreamData: unknown = null;
 
   try {
     const res = await axios.post(
-      `${API_NEXT}/v1/api/shop/signin`,
+      `${upstreamBase}/v1/api/shop/signin`,
       { email, password },
-      {
-        headers: {
-          "Content-Type": "application/json",
-          [REQUEST_HEADER_API_KEY]: apiKey,
-        },
-        timeout: 4500,
-      }
+      { headers: requestHeaders, timeout: 4500 },
     );
     upstreamData = res.data;
     upstreamSucceeded = true;
   } catch (error: unknown) {
     if (axios.isAxiosError(error) && error.response) {
       const respStatus = error.response.status;
-      const respData = error.response.data as any;
+      const respData = isRecord(error.response.data) ? error.response.data : null;
 
-      // If backend explicitly rejected credentials (400, 401, 403)
-      // Check if user is logging into a demo account with alt password
       const demoAccount = DEMO_ACCOUNTS.find((a) => a.email === email);
       if (demoAccount) {
         const altPasswords = demoAccount.passwords.filter((p) => p !== password);
         for (const altPw of altPasswords) {
           try {
             const altRes = await axios.post(
-              `${API_NEXT}/v1/api/shop/signin`,
+              `${upstreamBase}/v1/api/shop/signin`,
               { email, password: altPw },
-              {
-                headers: {
-                  "Content-Type": "application/json",
-                  [REQUEST_HEADER_API_KEY]: apiKey,
-                },
-                timeout: 3000,
-              }
+              { headers: requestHeaders, timeout: 3000 },
             );
             upstreamData = altRes.data;
             upstreamSucceeded = true;
             break;
           } catch {
-            // continue
+            // Try next fallback password
           }
         }
       }
 
-      if (!upstreamSucceeded && (respStatus === 400 || respStatus === 401 || respStatus === 403)) {
+      if (
+        !upstreamSucceeded &&
+        (respStatus === 400 || respStatus === 401 || respStatus === 403)
+      ) {
         const errorMsg =
-          respData?.message ||
+          (typeof respData?.message === "string" && respData.message) ||
           "Email hoặc mật khẩu không chính xác với tài khoản trong database.";
         return NextResponse.json(
           {
@@ -202,43 +99,19 @@ export async function POST(req: Request): Promise<Response> {
             errors: respData?.errors,
             status: respStatus,
           },
-          { status: respStatus }
+          { status: respStatus },
         );
       }
     }
   }
 
-  // If upstream succeeded, use its response and set cookies
   if (upstreamSucceeded && upstreamData) {
-    const metadata =
-      upstreamData?.metadata || upstreamData?.data || upstreamData;
-    const accessToken =
-      metadata?.tokens?.accessToken ||
-      metadata?.accessToken ||
-      metadata?.token;
-    const refreshToken =
-      metadata?.tokens?.refreshToken || metadata?.refreshToken;
-    const clientId =
-      metadata?.shop?._id ||
-      metadata?.shop?.id ||
-      metadata?.user?._id ||
-      metadata?.user?.id ||
-      metadata?.clientId ||
-      "";
-
+    const tokens = extractAuthTokensFromUpstream(upstreamData);
     const response = NextResponse.json(upstreamData);
-    if (accessToken || refreshToken) {
-      setAuthCookies(response, {
-        accessToken: accessToken ? String(accessToken) : undefined,
-        refreshToken: refreshToken ? String(refreshToken) : undefined,
-        clientId: clientId ? String(clientId) : undefined,
-      });
-    }
-
-    return response;
+    return attachAuthCookiesIfPresent(response, tokens);
   }
 
-  // 2. Upstream is unreachable or offline: graceful local authentication fallback
+  // Upstream unreachable fallback for demo / local accounts
   const demo = DEMO_ACCOUNTS.find((a) => a.email === email);
   if (demo) {
     const isPasswordValid =
@@ -247,7 +120,7 @@ export async function POST(req: Request): Promise<Response> {
     if (!isPasswordValid) {
       return NextResponse.json(
         { message: "Mật khẩu không chính xác. Vui lòng thử lại." },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
@@ -264,7 +137,7 @@ export async function POST(req: Request): Promise<Response> {
       type: "refresh",
     });
 
-    const successResponse = {
+    const response = NextResponse.json({
       message: "Đăng nhập thành công",
       status: 200,
       metadata: {
@@ -282,19 +155,15 @@ export async function POST(req: Request): Promise<Response> {
           refreshToken: mockRefreshToken,
         },
       },
-    };
+    });
 
-    const response = NextResponse.json(successResponse);
-    setAuthCookies(response, {
+    return setAuthCookies(response, {
       accessToken: mockAccessToken,
       refreshToken: mockRefreshToken,
       clientId: demo.id,
     });
-
-    return response;
   }
 
-  // Any other email with password >= 4 chars
   if (password.length >= 4) {
     const newId = `shop-${Date.now().toString(36)}`;
     const mockAccessToken = createMockJwt({
@@ -309,7 +178,7 @@ export async function POST(req: Request): Promise<Response> {
       type: "refresh",
     });
 
-    const successResponse = {
+    const response = NextResponse.json({
       message: "Đăng nhập thành công",
       status: 200,
       metadata: {
@@ -327,20 +196,17 @@ export async function POST(req: Request): Promise<Response> {
           refreshToken: mockRefreshToken,
         },
       },
-    };
+    });
 
-    const response = NextResponse.json(successResponse);
-    setAuthCookies(response, {
+    return setAuthCookies(response, {
       accessToken: mockAccessToken,
       refreshToken: mockRefreshToken,
       clientId: newId,
     });
-
-    return response;
   }
 
   return NextResponse.json(
     { message: "Mật khẩu phải có ít nhất 4 ký tự." },
-    { status: 400 }
+    { status: 400 },
   );
 }

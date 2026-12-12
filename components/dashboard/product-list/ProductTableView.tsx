@@ -7,6 +7,7 @@ import { useTranslation } from '@/lib/i18n/useTranslation';
 import { Icons } from '@/components/ui/Icons';
 import { StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Checkbox';
 
 interface ProductTableViewProps {
   products: Product[];
@@ -91,21 +92,23 @@ export const ProductTableView: React.FC<ProductTableViewProps> = ({
     setEditingStockId(null);
   };
 
+  const isIndeterminate =
+    products.some((p) => selectedIds.includes(p.id)) && !isAllSelected;
+
   return (
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
       {/* Mobile / Tablet Responsive Items Card View (< md) */}
       <div className="md:hidden">
         {/* Mobile Select All & Header Info */}
         <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-xs">
-          <label className="flex items-center gap-2 font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={isAllSelected}
-              onChange={(e) => onSelectAll(e.target.checked)}
-              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
-            />
-            <span>Chọn tất cả ({products.length})</span>
-          </label>
+          <Checkbox
+            size="sm"
+            checked={isAllSelected}
+            indeterminate={isIndeterminate}
+            onChange={(e) => onSelectAll(e.target.checked)}
+            label={`Chọn tất cả (${products.length})`}
+            labelClassName="[&_span]:text-xs [&_span]:font-medium [&_span]:text-slate-700 dark:[&_span]:text-slate-300"
+          />
           {selectedIds.length > 0 && (
             <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
               Đã chọn {selectedIds.length}
@@ -135,11 +138,11 @@ export const ProductTableView: React.FC<ProductTableViewProps> = ({
                 {/* Top bar: Checkbox + Priority + Toggle + Status */}
                 <div className="flex items-center justify-between gap-2 mb-2.5">
                   <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
+                    <Checkbox
+                      size="sm"
                       checked={isSelected}
                       onChange={() => onToggleSelect(p.id)}
-                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
+                      aria-label={`Chọn ${translatedName}`}
                     />
                     <div
                       className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70 text-slate-500"
@@ -416,11 +419,12 @@ export const ProductTableView: React.FC<ProductTableViewProps> = ({
           <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-slate-800/95 backdrop-blur-sm text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200/80 dark:border-slate-800">
             <tr>
               <th className="p-4 w-10">
-                <input
-                  type="checkbox"
+                <Checkbox
+                  size="sm"
                   checked={isAllSelected}
+                  indeterminate={isIndeterminate}
                   onChange={(e) => onSelectAll(e.target.checked)}
-                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
+                  aria-label="Chọn tất cả sản phẩm"
                 />
               </th>
               <th className="py-3.5 px-3 w-16 text-center font-semibold text-slate-500 dark:text-slate-400">
@@ -468,11 +472,11 @@ export const ProductTableView: React.FC<ProductTableViewProps> = ({
                 >
                   {/* Checkbox */}
                   <td className="p-4">
-                    <input
-                      type="checkbox"
+                    <Checkbox
+                      size="sm"
                       checked={isSelected}
                       onChange={() => onToggleSelect(p.id)}
-                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
+                      aria-label={`Chọn ${translatedName}`}
                     />
                   </td>
 

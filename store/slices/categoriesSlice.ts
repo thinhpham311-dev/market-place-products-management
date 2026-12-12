@@ -1,5 +1,6 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { ProductCategory } from '@/types/product';
+import { safeExtractString } from '@/lib/utils/extract';
 
 interface CategoriesState {
   items: ProductCategory[];
@@ -15,11 +16,7 @@ function cleanCategory(c: ProductCategory): ProductCategory | null {
   if (!c || typeof c !== 'object') return null;
   const idStr = String(c.id || '').trim();
   if (!idStr || idStr === '[object Object]') return null;
-  const nameStr =
-    typeof c.name === 'object'
-      ? (c.name as any).name || (c.name as any).vi || ''
-      : String(c.name || '').trim();
-  const safeName = nameStr === '[object Object]' ? '' : nameStr;
+  const safeName = safeExtractString(c.name, '');
   const safeDesc = c.description === '[object Object]' ? '' : c.description;
   const safeSlug = c.slug === 'object-object' || !c.slug ? idStr : c.slug;
 

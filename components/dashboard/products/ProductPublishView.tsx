@@ -4,19 +4,10 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Product } from '@/types/product';
 import { useAppDispatch } from '@/store/hooks';
-import {
-  publishProduct,
-  setDraftedProducts,
-  setPublishedProducts,
-} from '@/store/slices/productsSlice';
+import { publishProduct } from '@/store/slices/productsSlice';
 import { setActiveTab, showErrorToast, showToast } from '@/store/slices/uiSlice';
-import {
-  apiGetDraftedSpuList,
-  apiGetPublishedSpuList,
-  apiPublishSpu,
-  extractSpuArray,
-  mapSpuToProduct,
-} from '@/services/ProductService';
+import { apiPublishSpu } from '@/services/ProductService';
+import { syncAllSpuProducts } from '@/lib/sync/spuSync';
 import { getApiErrorMessage } from '@/lib/http/handleAxiosError';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { Button } from '@/components/ui/Button';
@@ -112,32 +103,7 @@ export const ProductPublishView: React.FC<ProductPublishViewProps> = ({ product 
       );
 
       // Refresh published & drafted SPU lists in background so store stays in sync with upstream
-      const [publishedRes, draftedRes] = await Promise.allSettled([
-        apiGetPublishedSpuList(),
-        apiGetDraftedSpuList(),
-      ]);
-
-      if (publishedRes.status === 'fulfilled') {
-        const rawPublished = extractSpuArray(publishedRes.value.data);
-        if (Array.isArray(rawPublished)) {
-          dispatch(
-            setPublishedProducts(
-              rawPublished.map((item, idx) => mapSpuToProduct(item, idx, 'active'))
-            )
-          );
-        }
-      }
-
-      if (draftedRes.status === 'fulfilled') {
-        const rawDrafted = extractSpuArray(draftedRes.value.data);
-        if (Array.isArray(rawDrafted)) {
-          dispatch(
-            setDraftedProducts(
-              rawDrafted.map((item, idx) => mapSpuToProduct(item, idx, 'draft'))
-            )
-          );
-        }
-      }
+      await syncAllSpuProducts(dispatch);
 
       if (publishMode === 'instant') {
         dispatch(

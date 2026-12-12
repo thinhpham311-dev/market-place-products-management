@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ProductCategory } from '@/types/product';
 import { flattenCategoryTreeWithDepth } from '@/services/CategoryService';
+import { safeExtractString, slugify } from '@/lib/utils/extract';
 import { Button } from '@/components/ui/Button';
 import { Icons } from '@/components/ui/Icons';
 import { ConfirmDeleteModal } from '@/components/ui/ConfirmDeleteModal';
@@ -25,34 +26,35 @@ interface CategoryFormViewProps {
   onDelete?: () => void | Promise<void>;
 }
 
-export const CategoryFormView: React.FC<CategoryFormViewProps> = ({
+export const CategoryFormView: React.FC<CategoryFormViewProps> = (props) => {
+  const searchParams = useSearchParams();
+  const queryParentId = searchParams.get('parentId') || '';
+  const formKey = `${props.initialData?.id ?? 'new'}:${queryParentId}`;
+
+  return <CategoryFormInner key={formKey} queryParentId={queryParentId} {...props} />;
+};
+
+const CategoryFormInner: React.FC<
+  CategoryFormViewProps & { queryParentId: string }
+> = ({
   initialData,
   categories = [],
   isSubmitting = false,
+  queryParentId,
   onSubmit,
   onDelete,
 }) => {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const isEditing = Boolean(initialData);
-  const queryParentId = searchParams.get('parentId') || '';
 
-  const cleanStr = (val?: unknown): string => {
-    if (!val) return '';
-    if (typeof val === 'object') {
-      const obj = val as Record<string, any>;
-      return String(obj.name || obj.category_name || obj.title || obj.vi || '');
-    }
-    const s = String(val).trim();
-    return s === '[object Object]' ? '' : s;
-  };
-
-  const [name, setName] = useState(cleanStr(initialData?.name));
-  const [slug, setSlug] = useState(cleanStr(initialData?.slug));
-  const [description, setDescription] = useState(cleanStr(initialData?.description));
-  const [image, setImage] = useState(cleanStr(initialData?.image));
+  const [name, setName] = useState(safeExtractString(initialData?.name));
+  const [slug, setSlug] = useState(safeExtractString(initialData?.slug));
+  const [description, setDescription] = useState(
+    safeExtractString(initialData?.description)
+  );
+  const [image, setImage] = useState(safeExtractString(initialData?.image));
   const [parentId, setParentId] = useState<string>(
-    cleanStr(initialData?.parentId) || queryParentId
+    safeExtractString(initialData?.parentId) || queryParentId
   );
   const [categoryActive, setCategoryActive] = useState<boolean>(
     initialData ? (initialData.category_active ?? false) : true
@@ -63,35 +65,7 @@ export const CategoryFormView: React.FC<CategoryFormViewProps> = ({
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Sync parentId if query parameter changes or resolves after hydration
-  useEffect(() => {
-    if (!initialData && queryParentId) {
-      setParentId(queryParentId);
-    }
-  }, [queryParentId, initialData]);
-
-  // Sync state if initialData is loaded/changed dynamically
-  useEffect(() => {
-    if (initialData) {
-      setName(cleanStr(initialData.name));
-      setSlug(cleanStr(initialData.slug));
-      setDescription(cleanStr(initialData.description));
-      setImage(cleanStr(initialData.image));
-      setParentId(cleanStr(initialData.parentId));
-      setCategoryActive(initialData.category_active ?? false);
-    }
-  }, [initialData]);
-
   const isBusy = isSubmitting || internalSaving;
-
-  const generateSlugFromName = (val: string) =>
-    val
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '');
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,7 +87,7 @@ export const CategoryFormView: React.FC<CategoryFormViewProps> = ({
           c.slug === parentId
       );
 
-      const baseSlug = slug.trim() || generateSlugFromName(trimmedName);
+      const baseSlug = slug.trim() || slugify(trimmedName);
       let uniqueSlug = baseSlug;
       if (!isEditing && categories.some((c) => c.slug === uniqueSlug)) {
         let counter = 1;
@@ -244,7 +218,7 @@ export const CategoryFormView: React.FC<CategoryFormViewProps> = ({
               type="text"
               value={slug}
               onChange={(e) => setSlug(e.target.value)}
-              placeholder={name ? generateSlugFromName(name) : 'VD: giay-the-thao-sneakers'}
+              placeholder={name ? slugify(name) : 'VD: giay-the-thao-sneakers'}
               className="w-full text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white outline-none focus:border-indigo-500"
             />
           </div>

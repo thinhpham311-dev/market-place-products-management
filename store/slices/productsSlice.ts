@@ -1,5 +1,6 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { Product, ProductStatus, InventoryLog } from '@/types/product';
+import { safeExtractString } from '@/lib/utils/extract';
 
 interface ProductsState {
   items: Product[];
@@ -65,24 +66,14 @@ function isProductPublishedByOverride(
 }
 
 
-function cleanProdStr(val: unknown, fallback = ''): string {
-  if (val === null || val === undefined) return fallback;
-  if (typeof val === 'object') {
-    const obj = val as Record<string, any>;
-    return String(obj.name || obj.label || obj.title || obj.vi || fallback);
-  }
-  const s = String(val).trim();
-  return s === '[object Object]' ? fallback : s;
-}
-
 function sanitizeProduct(p: Product): Product {
-  const safeName = cleanProdStr(p.name, 'Sản phẩm');
-  const safeCategory = cleanProdStr(p.category, 'Chưa phân loại');
-  const safeCategoryId = cleanProdStr(p.categoryId, 'cat-1');
-  const safeBrand = cleanProdStr(p.brand, 'NovaShop');
+  const safeName = safeExtractString(p.name, 'Sản phẩm');
+  const safeCategory = safeExtractString(p.category, 'Chưa phân loại');
+  const safeCategoryId = safeExtractString(p.categoryId, 'cat-1');
+  const safeBrand = safeExtractString(p.brand, 'NovaShop');
   const safeProductCategory = Array.isArray(p.product_category)
     ? p.product_category
-        .map((c) => cleanProdStr(c, ''))
+        .map((c) => safeExtractString(c, ''))
         .filter((c) => Boolean(c && c !== '[object Object]'))
     : safeCategoryId ? [safeCategoryId] : [];
 
@@ -92,7 +83,7 @@ function sanitizeProduct(p: Product): Product {
     category: safeCategory,
     categoryId: safeCategoryId,
     brand: safeBrand,
-    product_brand: cleanProdStr(p.product_brand, safeBrand),
+    product_brand: safeExtractString(p.product_brand, safeBrand),
     product_category: safeProductCategory,
     slug: p.slug === 'object-object' || !p.slug ? p.id : p.slug,
   };

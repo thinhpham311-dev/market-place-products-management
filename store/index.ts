@@ -1,21 +1,29 @@
 import { PERSIST_STORE_NAME } from "@/constants/app/app.constant";
 import rootReducer, { RootReducerState } from "./rootReducer";
-import { configureStore, Middleware, Reducer } from "@reduxjs/toolkit";
+import { configureStore, Reducer } from "@reduxjs/toolkit";
 import {
   persistStore,
   persistReducer,
   PersistConfig,
   PersistorOptions,
 } from "redux-persist";
-import storage from "redux-persist/lib/storage";
+import createWebStorage from "redux-persist/lib/storage/createWebStorage";
 import { Store } from "redux";
-import { smartCacheMiddleware, dynamicInitMiddleware } from "@/middlewares";
+
+const createNoopStorage = () => ({
+  getItem: () => Promise.resolve(null),
+  setItem: (_key: string, value: string) => Promise.resolve(value),
+  removeItem: () => Promise.resolve(),
+});
+
+const storage =
+  typeof window !== "undefined"
+    ? createWebStorage("local")
+    : createNoopStorage();
 
 interface ExtendedStore extends Store<RootReducerState> {
   asyncReducers: Record<string, Reducer>;
 }
-
-const middlewares: Middleware[] = [smartCacheMiddleware, dynamicInitMiddleware];
 
 const persistConfig: PersistConfig<RootReducerState> = {
   key: PERSIST_STORE_NAME,
@@ -29,7 +37,7 @@ const store = configureStore({
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({
       serializableCheck: false,
-    }).concat(middlewares),
+    }),
   devTools: process.env.NEXT_PUBLIC_NODE_ENV === "development",
 }) as unknown as ExtendedStore;
 

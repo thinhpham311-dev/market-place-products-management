@@ -17,8 +17,9 @@ const staticReducers = {
   scope,
 };
 
-const combinedStaticReducer = combineReducers(staticReducers);
-export type RootReducerState = ReturnType<typeof combinedStaticReducer>;
+export type RootReducerState = {
+  [K in keyof typeof staticReducers]: ReturnType<(typeof staticReducers)[K]>;
+};
 
 const rootReducer =
   (asyncReducers?: Record<string, Reducer>) =>

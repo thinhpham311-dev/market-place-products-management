@@ -237,24 +237,39 @@ export const Header: React.FC<HeaderProps> = ({
 
               <div className="py-2 space-y-2 max-h-96 overflow-y-auto custom-scrollbar">
                 {apiErrors.length > 0 ? (
-                  apiErrors.map((err) => (
-                    <div
-                      key={err.id}
-                      className="flex items-start gap-3 p-2.5 rounded-xl bg-rose-50/90 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70"
-                    >
-                      <div className="p-1.5 rounded-lg bg-rose-600 text-white shrink-0 mt-0.5">
-                        <Icons.AlertCircle size={15} />
+                  <>
+                    {apiErrors.map((err) => (
+                      <div
+                        key={err.id}
+                        className="flex items-start gap-3 p-2.5 rounded-xl bg-rose-50/90 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70"
+                      >
+                        <div className="p-1.5 rounded-lg bg-rose-600 text-white shrink-0 mt-0.5">
+                          <Icons.AlertCircle size={15} />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-bold text-rose-800 dark:text-rose-200">
+                            Tải dữ liệu chưa thành công
+                          </p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                            {err.message}
+                          </p>
+                        </div>
                       </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-bold text-rose-800 dark:text-rose-200">
-                          Tải dữ liệu chưa thành công
-                        </p>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                          {err.message}
-                        </p>
-                      </div>
-                    </div>
-                  ))
+                    ))}
+                    {onRetryApiErrors && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRetryApiErrors();
+                          setShowNotifications(false);
+                        }}
+                        className="w-full py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Icons.RefreshCw size={13} />
+                        <span>Thử tải lại dữ liệu</span>
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <>
                     {lowStockCount > 0 && (

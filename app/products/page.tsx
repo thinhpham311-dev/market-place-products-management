@@ -1,13 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { showErrorToast, showToast } from '@/store/slices/uiSlice';
 import {
   deleteProduct,
   duplicateProduct,
-  toggleStatus,
   quickUpdateStock,
   publishProduct,
   unpublishProduct,
@@ -15,18 +14,13 @@ import {
   bulkUnpublish,
   bulkUpdateStatus,
   bulkDelete,
-  setDraftedProducts,
-  setPublishedProducts,
 } from '@/store/slices/productsSlice';
 import {
-  apiGetDraftedSpuList,
-  apiGetPublishedSpuList,
   apiPublishSpu,
   apiUnpublishSpu,
-  extractSpuArray,
   isProductPublished,
-  mapSpuToProduct,
 } from '@/services/ProductService';
+import { syncAllSpuProducts } from '@/lib/sync/spuSync';
 import { getApiErrorMessage } from '@/lib/http/handleAxiosError';
 import { useHydrated } from '@/store/StoreProvider';
 import { Product, ProductStatus } from '@/types/product';
@@ -41,7 +35,6 @@ import { useProductInventoryPermission } from '@/lib/auth/permissions';
 export default function ProductsPage() {
   const dispatch = useAppDispatch();
   const router = useRouter();
-  const searchParams = useSearchParams();
   const isHydrated = useHydrated();
   const { t } = useTranslation();
   const { canAccess } = useProductInventoryPermission();
@@ -56,42 +49,18 @@ export default function ProductsPage() {
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
   const [publishingIds, setPublishingIds] = useState<Record<string, boolean>>({});
   const [unpublishingIds, setUnpublishingIds] = useState<Record<string, boolean>>({});
-  const activeTab = searchParams.get('tab');
 
   const fetchSpuProducts = useCallback(async () => {
     if (!isHydrated || !signedIn || !accessToken || !canAccess) {
       return;
     }
-
-    const [publishedRes, draftedRes] = await Promise.allSettled([
-      apiGetPublishedSpuList(),
-      apiGetDraftedSpuList(),
-    ]);
-
-    if (publishedRes.status === 'fulfilled') {
-      const rawPublished = extractSpuArray(publishedRes.value.data);
-      if (Array.isArray(rawPublished)) {
-        const mappedPublished = rawPublished.map((item, idx) =>
-          mapSpuToProduct(item, idx, 'active')
-        );
-        dispatch(setPublishedProducts(mappedPublished));
-      }
-    }
-
-    if (draftedRes.status === 'fulfilled') {
-      const rawDrafted = extractSpuArray(draftedRes.value.data);
-      if (Array.isArray(rawDrafted)) {
-        const mappedDrafts = rawDrafted.map((item, idx) =>
-          mapSpuToProduct(item, idx, 'draft')
-        );
-        dispatch(setDraftedProducts(mappedDrafts));
-      }
-    }
-  }, [isHydrated, signedIn, accessToken, userId, dispatch]);
+    await syncAllSpuProducts(dispatch);
+  }, [isHydrated, signedIn, accessToken, canAccess, dispatch]);
 
   useEffect(() => {
+    void userId;
     void fetchSpuProducts();
-  }, [fetchSpuProducts, activeTab]);
+  }, [fetchSpuProducts, userId]);
 
   const handleOpenCreate = () => router.push('/products/new');
   const handleOpenEdit = (product: Product) => router.push(`/products/${product.id}/edit`);

@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   SpuAttributeItem,
   SpuProductAttributes,
   SpuProductAttributeValue,
 } from '@/types/product';
+import { safeExtractString } from '@/lib/utils/extract';
 import { Button } from '@/components/ui/Button';
 import { Icons } from '@/components/ui/Icons';
 import { Modal } from '@/components/ui/Modal';
@@ -18,15 +19,8 @@ export interface AttributePreset {
   values: Array<{ value_id: number; name: string }>;
 }
 
-const safeAttrText = (val: unknown, fallback = ''): string => {
-  if (val === null || val === undefined) return fallback;
-  if (typeof val === 'object') {
-    const obj = val as Record<string, any>;
-    return String(obj.name || obj.label || obj.vi || obj.value || fallback);
-  }
-  const s = String(val).trim();
-  return s === '[object Object]' ? fallback : s;
-};
+const safeAttrText = (val: unknown, fallback = ''): string =>
+  safeExtractString(val, fallback);
 
 export const ATTRIBUTE_PRESETS: AttributePreset[] = [
   {
@@ -101,8 +95,8 @@ export const ProductAttributeSection: React.FC<ProductAttributeSectionProps> = (
   productAttributes,
   setProductAttributes,
 }) => {
-  // Convert initial productAttributes into SpuAttributeItem list
-  const initialItems = useMemo<SpuAttributeItem[]>(() => {
+  // Convert productAttributes prop into SpuAttributeItem list (fully controlled)
+  const attributes = useMemo<SpuAttributeItem[]>(() => {
     if (
       Array.isArray(productAttributes?.items) &&
       productAttributes.items.length > 0
@@ -133,26 +127,20 @@ export const ProductAttributeSection: React.FC<ProductAttributeSectionProps> = (
     return [];
   }, [productAttributes]);
 
-  const [attributes, setAttributes] = useState<SpuAttributeItem[]>(initialItems);
-  const [primaryAttributeId, setPrimaryAttributeId] = useState<number>(
-    productAttributes?.attribute_id ?? initialItems[0]?.attribute_id ?? 200000
-  );
+  const primaryAttributeId =
+    productAttributes?.attribute_id ?? attributes[0]?.attribute_id ?? 200000;
 
   // Sync internal attributes to parent productAttributes
   const syncToParent = (
     nextAttributes: SpuAttributeItem[],
     chosenPrimaryId?: number
   ) => {
-    setAttributes(nextAttributes);
-
     if (nextAttributes.length === 0) {
-      const fallback: SpuProductAttributes = {
+      setProductAttributes({
         attribute_id: 200000,
         attribute_value: [],
         items: [],
-      };
-      setProductAttributes(fallback);
-      setPrimaryAttributeId(200000);
+      });
       return;
     }
 
@@ -160,47 +148,13 @@ export const ProductAttributeSection: React.FC<ProductAttributeSectionProps> = (
       nextAttributes.find((a) => a.attribute_id === (chosenPrimaryId ?? primaryAttributeId)) ||
       nextAttributes[0];
 
-    const targetId = currentPrimary.attribute_id;
-    setPrimaryAttributeId(targetId);
-
-    const payload: SpuProductAttributes = {
-      attribute_id: targetId,
+    setProductAttributes({
+      attribute_id: currentPrimary.attribute_id,
       name: currentPrimary.name,
       attribute_value: currentPrimary.attribute_value,
       items: nextAttributes,
-    };
-
-    setProductAttributes(payload);
+    });
   };
-
-  // Re-sync if parent changed externally (e.g. example button clicked or reset)
-  useEffect(() => {
-    if (
-      Array.isArray(productAttributes?.items) &&
-      productAttributes.items.length > 0
-    ) {
-      setAttributes(productAttributes.items);
-      setPrimaryAttributeId(productAttributes.attribute_id);
-    } else if (
-      productAttributes &&
-      typeof productAttributes.attribute_id === 'number'
-    ) {
-      // Check if current attributes list matches
-      const exists = attributes.some(
-        (a) => a.attribute_id === productAttributes.attribute_id
-      );
-      if (!exists && productAttributes.attribute_value) {
-        const item: SpuAttributeItem = {
-          id: `attr-${productAttributes.attribute_id}`,
-          name: productAttributes.name || `Thuộc tính #${productAttributes.attribute_id}`,
-          attribute_id: productAttributes.attribute_id,
-          attribute_value: productAttributes.attribute_value,
-        };
-        setAttributes([item]);
-        setPrimaryAttributeId(productAttributes.attribute_id);
-      }
-    }
-  }, [productAttributes]);
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);

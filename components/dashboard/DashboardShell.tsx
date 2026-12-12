@@ -57,31 +57,11 @@ import { AccessDenied } from '@/components/ui/AccessDenied';
 import { Icons } from '@/components/ui/Icons';
 import { useThemeSync } from '@/components/ui/ThemeToggle';
 import { useLanguageSync } from '@/lib/i18n/useTranslation';
-import { isCategoryManager, normalizeRoleKey } from '@/lib/auth/permissions';
+import { isCategoryManager, resolveRoleAndAuthorities } from '@/lib/auth/permissions';
+import { getJwtExpirationMs } from '@/lib/auth/jwt';
+import { isRecord } from '@/lib/utils/extract';
 
 const AUTH_PATHS = ['/login', '/sign-in', '/register', '/sign-up'];
-
-function getJwtExpirationMs(token?: string): number | null {
-  if (!token) return null;
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  try {
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const jsonPayload = decodeURIComponent(
-      atob(base64)
-        .split('')
-        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-        .join('')
-    );
-    const parsed = JSON.parse(jsonPayload) as { exp?: number };
-    if (typeof parsed.exp === 'number') {
-      return parsed.exp * 1000;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 function getActiveTabFromPathname(pathname: string): TabType {
   if (pathname.startsWith('/shops')) return 'shops';
@@ -105,7 +85,6 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
   const signedIn = useAppSelector((s) => s.auth.session.signedIn);
   const accessToken = useAppSelector((s) => s.auth.session.token);
   const refreshToken = useAppSelector((s) => s.auth.session.refreshToken);
-  const keepMeSignedIn = useAppSelector((s) => s.auth.session.keepMeSignedIn);
   const user = useAppSelector((s) => s.auth.user);
 
   const categories = useAppSelector((s) => s.categories.items);
@@ -121,6 +100,10 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isRetryingApi, setIsRetryingApi] = useState(false);
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const hasCheckedAuthRef = useRef(false);
+  const lastLoadedSessionKeyRef = useRef<string | null>(null);
+  const lastSyncedProfileTokenRef = useRef<string | null>(null);
+  const attemptedRefreshTokensRef = useRef<Set<string>>(new Set());
+  const inFlightFetchRef = useRef<Promise<void> | null>(null);
 
   const isAuthPage = AUTH_PATHS.includes(pathname);
   const currentTab = getActiveTabFromPathname(pathname);
@@ -143,18 +126,19 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.removeEventListener('resize', handleResize);
   }, [dispatch]);
 
-  const loadSpuAndCategories = useCallback(
-    async (isManualRetry = false) => {
+  const fetchSpuAndCategories = useCallback(
+    async (isManualRetry = false): Promise<void> => {
       if (!isHydrated || isCheckingAuth || !signedIn || isAuthPage || !accessToken) {
         return;
       }
 
-      if (isManualRetry) {
-        setIsRetryingApi(true);
+      if (!isManualRetry && inFlightFetchRef.current) {
+        return inFlightFetchRef.current;
       }
 
-      try {
-        const isCatManager = isCategoryManager(user);
+      const run = async () => {
+        const currentUser = store.getState().auth.user;
+        const isCatManager = isCategoryManager(currentUser);
 
         // Category Manager is restricted from products & inventory - fetch categories and brands
         if (isCatManager) {
@@ -166,8 +150,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
             if (categoriesRes.status === 'fulfilled') {
               const rawCategories = extractCategoryArray(categoriesRes.value.data);
               if (Array.isArray(rawCategories)) {
-                const mappedCategories = mapRawCategoryList(rawCategories);
-                dispatch(setCategories(mappedCategories));
+                dispatch(setCategories(mapRawCategoryList(rawCategories)));
               }
               dispatch(removeApiError('/api/category/all/list'));
             }
@@ -213,7 +196,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
         });
 
         const checkResultError = (
-          res: PromiseSettledResult<{ data: any }>,
+          res: PromiseSettledResult<{ data: unknown }>,
           endpoint: string,
           label: string
         ) => {
@@ -223,8 +206,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
               message?: string;
               response?: { status?: number; data?: { message?: string } };
             };
-            const status =
-              reason?.status ?? reason?.response?.status ?? 500;
+            const status = reason?.status ?? reason?.response?.status ?? 500;
             const message = getApiErrorMessage(reason);
             if (status >= 500) {
               const errItem: DashboardApiError = {
@@ -242,7 +224,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
           }
 
           const data = res.value?.data;
-          if (data && typeof data === 'object' && !Array.isArray(data)) {
+          if (isRecord(data)) {
             const payloadCode = Number(
               data.code ??
                 data.statusCode ??
@@ -294,36 +276,36 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!pubFailed && publishedRes.status === 'fulfilled') {
           const rawPublished = extractSpuArray(publishedRes.value.data);
           if (Array.isArray(rawPublished)) {
-            const mappedPublished = rawPublished.map((item, idx) =>
-              mapSpuToProduct(item, idx, 'active')
+            dispatch(
+              setPublishedProducts(
+                rawPublished.map((item, idx) => mapSpuToProduct(item, idx, 'active'))
+              )
             );
-            dispatch(setPublishedProducts(mappedPublished));
           }
         }
 
         if (!draftFailed && draftedRes.status === 'fulfilled') {
           const rawDrafted = extractSpuArray(draftedRes.value.data);
           if (Array.isArray(rawDrafted)) {
-            const mappedDrafted = rawDrafted.map((item, idx) =>
-              mapSpuToProduct(item, idx, 'draft')
+            dispatch(
+              setDraftedProducts(
+                rawDrafted.map((item, idx) => mapSpuToProduct(item, idx, 'draft'))
+              )
             );
-            dispatch(setDraftedProducts(mappedDrafted));
           }
         }
 
         if (!catFailed && categoriesRes.status === 'fulfilled') {
           const rawCategories = extractCategoryArray(categoriesRes.value.data);
           if (Array.isArray(rawCategories)) {
-            const mappedCategories = mapRawCategoryList(rawCategories);
-            dispatch(setCategories(mappedCategories));
+            dispatch(setCategories(mapRawCategoryList(rawCategories)));
           }
         }
 
         if (brandsRes.status === 'fulfilled') {
           const rawBrands = extractBrandArray(brandsRes.value.data);
           if (Array.isArray(rawBrands)) {
-            const mappedBrands = mapRawBrandList(rawBrands);
-            dispatch(setBrands(mappedBrands));
+            dispatch(setBrands(mapRawBrandList(rawBrands)));
           }
         }
 
@@ -333,14 +315,27 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
           dispatch(clearApiErrors());
           dispatch(showToast('Đã kết nối lại và tải dữ liệu thành công!'));
         }
-      } finally {
-        if (isManualRetry) {
-          setIsRetryingApi(false);
+      };
+
+      const promise = run().finally(() => {
+        if (inFlightFetchRef.current === promise) {
+          inFlightFetchRef.current = null;
         }
-      }
+      });
+      inFlightFetchRef.current = promise;
+      return promise;
     },
     [isHydrated, isCheckingAuth, signedIn, isAuthPage, accessToken, dispatch]
   );
+
+  const handleRetryApiErrors = useCallback(async () => {
+    setIsRetryingApi(true);
+    try {
+      await fetchSpuAndCategories(true);
+    } finally {
+      setIsRetryingApi(false);
+    }
+  }, [fetchSpuAndCategories]);
 
   // On startup / re-access: check persisted session and renew token automatically without requiring re-login
   useEffect(() => {
@@ -450,16 +445,38 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [isHydrated, isAuthPage, pathname, router, dispatch]);
 
-  // Fetch published (/v1/api/product/spu/published/list), drafted (/v1/api/product/spu/drafted/list) & categories (/v1/api/category/all/list) after auth check & sign-in
+  // Reset session-scoped guards when user logs out
   useEffect(() => {
-    if (!isCheckingAuth && signedIn) {
-      void loadSpuAndCategories(false);
+    if (!signedIn) {
+      lastLoadedSessionKeyRef.current = null;
+      lastSyncedProfileTokenRef.current = null;
     }
-  }, [loadSpuAndCategories, isCheckingAuth, signedIn, user?.id]);
+  }, [signedIn]);
 
-  // Synchronize authenticated user profile with /v1/api/shop/profile
+  // Fetch published (/v1/api/product/spu/published/list), drafted (/v1/api/product/spu/drafted/list) & categories (/v1/api/category/all/list) once per authenticated session/user
+  const isCatManagerUser = isCategoryManager(user);
   useEffect(() => {
     if (!isHydrated || isCheckingAuth || !signedIn || isAuthPage || !accessToken) return;
+    const sessionKey = `${accessToken}:${user?.id ?? ''}:${isCatManagerUser}`;
+    if (lastLoadedSessionKeyRef.current === sessionKey) return;
+    lastLoadedSessionKeyRef.current = sessionKey;
+    void fetchSpuAndCategories(false);
+  }, [
+    fetchSpuAndCategories,
+    isHydrated,
+    isCheckingAuth,
+    signedIn,
+    isAuthPage,
+    accessToken,
+    user?.id,
+    isCatManagerUser,
+  ]);
+
+  // Synchronize authenticated user profile with /v1/api/shop/profile once per access token
+  useEffect(() => {
+    if (!isHydrated || isCheckingAuth || !signedIn || isAuthPage || !accessToken) return;
+    if (lastSyncedProfileTokenRef.current === accessToken) return;
+    lastSyncedProfileTokenRef.current = accessToken;
 
     let cancelled = false;
 
@@ -468,89 +485,43 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
         const res = await apiGetShopProfile();
         if (cancelled || !res?.data) return;
 
-        const metadata =
-          (res.data as Record<string, any>)?.metadata ||
-          (res.data as Record<string, any>)?.data ||
-          res.data;
-        const shop = metadata?.shop || metadata?.user || metadata;
-        if (!shop || (!shop.name && !shop.email && !shop._id && !shop.id)) return;
+        const currentUser = store.getState().auth.user;
+        const rootData = isRecord(res.data) ? res.data : {};
+        const metadata = isRecord(rootData.metadata)
+          ? rootData.metadata
+          : isRecord(rootData.data)
+            ? rootData.data
+            : rootData;
+        const shop = isRecord(metadata.shop)
+          ? metadata.shop
+          : isRecord(metadata.user)
+            ? metadata.user
+            : metadata;
+        if (!shop.name && !shop.email && !shop._id && !shop.id) return;
 
-        const rawRoles: string[] =
-          (Array.isArray(shop.roles) && shop.roles.length > 0 && shop.roles) ||
-          (Array.isArray(metadata?.roles) && metadata.roles.length > 0 && metadata.roles) ||
-          (shop.role ? [shop.role] : []) ||
-          (metadata?.role ? [metadata.role] : []) ||
-          (Array.isArray(user?.authority) && user.authority.length > 0 && user.authority) ||
-          ['SHOP_OWNER'];
+        const shopRoles = Array.isArray(shop.roles) ? shop.roles.map(String) : [];
+        const metaRoles = Array.isArray(metadata.roles) ? metadata.roles.map(String) : [];
+        const shopEmail = typeof shop.email === 'string' ? shop.email : '';
 
-        const normalizedRawRoles = rawRoles.map((r) => normalizeRoleKey(r));
-        const cleanEmail = (shop.email || user?.email || '').trim().toLowerCase();
+        const { role: resolvedRole, authority: resolvedRoles } =
+          resolveRoleAndAuthorities({
+            email: shopEmail || currentUser?.email || '',
+            shopRole: typeof shop.role === 'string' ? shop.role : undefined,
+            metadataRole:
+              typeof metadata.role === 'string' ? metadata.role : undefined,
+            shopRoles,
+            metadataRoles: metaRoles,
+            fallbackRole: currentUser?.role,
+            fallbackAuthorities: currentUser?.authority,
+          });
 
-        // Check SUPER_ADMIN first: If API returns SUPER_ADMIN in roles, role field, or root email admin@novashop.vn
-        const isRootSuperAdmin =
-          cleanEmail === 'admin@novashop.vn' ||
-          cleanEmail.startsWith('admin@') ||
-          normalizedRawRoles.includes('SUPER_ADMIN') ||
-          normalizeRoleKey(shop.role) === 'SUPER_ADMIN' ||
-          normalizeRoleKey(metadata?.role) === 'SUPER_ADMIN';
-
-        let resolvedRole = '';
-        if (isRootSuperAdmin) {
-          resolvedRole = 'SUPER_ADMIN';
-        } else if (
-          cleanEmail === 'catmanager@novashop.vn' ||
-          cleanEmail === 'category@novashop.vn' ||
-          normalizedRawRoles.includes('CATEGORY_MANAGER') ||
-          normalizeRoleKey(shop.role) === 'CATEGORY_MANAGER'
-        ) {
-          resolvedRole = 'CATEGORY_MANAGER';
-        } else if (
-          cleanEmail === 'catalog@novashop.vn' ||
-          normalizedRawRoles.includes('CATALOG_SPECIALIST') ||
-          normalizeRoleKey(shop.role) === 'CATALOG_SPECIALIST'
-        ) {
-          resolvedRole = 'CATALOG_SPECIALIST';
-        } else if (
-          cleanEmail === 'owneradmin@novashop.vn' ||
-          cleanEmail === 'owner@novashop.vn' ||
-          normalizedRawRoles.includes('SHOP_OWNER') ||
-          normalizedRawRoles.includes('SHOP') ||
-          normalizedRawRoles.includes('STORE_OWNER') ||
-          normalizedRawRoles.includes('OWNER') ||
-          normalizedRawRoles.includes('CHỦ_GIAN_HÀNG')
-        ) {
-          resolvedRole = 'SHOP_OWNER';
-        } else if (normalizedRawRoles.includes('ADMIN')) {
-          resolvedRole = 'SUPER_ADMIN';
-        } else {
-          resolvedRole = user?.role || 'SHOP_OWNER';
-        }
-
-        const apiRolesFromSource: string[] | null =
-          (Array.isArray(shop.roles) && shop.roles.length > 0 && shop.roles) ||
-          (Array.isArray(metadata?.roles) && metadata.roles.length > 0 && metadata.roles) ||
-          (shop.role ? [shop.role] : []) ||
-          null;
-
-        let resolvedRoles: string[] = [];
-        if (resolvedRole === 'SUPER_ADMIN') {
-          const baseRoles = apiRolesFromSource || rawRoles;
-          resolvedRoles = Array.from(new Set(['SUPER_ADMIN', ...baseRoles]));
-        } else if (resolvedRole === 'SHOP_OWNER') {
-          const baseRoles = apiRolesFromSource || rawRoles;
-          resolvedRoles = Array.from(new Set([...baseRoles, 'SHOP_OWNER'])).filter(
-            (r) => normalizeRoleKey(r) !== 'SUPER_ADMIN'
-          );
-        } else if (apiRolesFromSource && apiRolesFromSource.length > 0) {
-          resolvedRoles = apiRolesFromSource;
-        } else {
-          resolvedRoles = [resolvedRole];
-        }
-
-        const name =
+        const name = String(
           shop.name ||
-          shop.userName ||
-          (resolvedRole === 'SUPER_ADMIN' ? 'Admin Shop (Root)' : user?.userName || 'Shop Admin');
+            shop.userName ||
+            (resolvedRole === 'SUPER_ADMIN'
+              ? 'Admin Shop (Root)'
+              : currentUser?.userName || 'Shop Admin')
+        );
         const initials = name
           .split(' ')
           .map((w: string) => w[0])
@@ -558,16 +529,37 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
           .slice(0, 2)
           .toUpperCase();
 
-        dispatch(
-          setUser({
-            id: shop._id || shop.id || user?.id,
-            userName: name,
-            email: shop.email || user?.email || '',
-            avatar: initials || user?.avatar || (resolvedRole === 'SUPER_ADMIN' ? 'SA' : 'SO'),
-            role: resolvedRole,
-            authority: resolvedRoles,
-          })
-        );
+        const resolvedShopId =
+          (typeof shop._id === 'string' && shop._id) ||
+          (typeof shop.id === 'string' && shop.id) ||
+          currentUser?.id;
+
+        const nextEmail = shopEmail || currentUser?.email || '';
+        const nextAvatar =
+          initials ||
+          currentUser?.avatar ||
+          (resolvedRole === 'SUPER_ADMIN' ? 'SA' : 'SO');
+
+        const isUnchanged =
+          currentUser?.id === resolvedShopId &&
+          currentUser?.userName === name &&
+          currentUser?.email === nextEmail &&
+          currentUser?.avatar === nextAvatar &&
+          currentUser?.role === resolvedRole &&
+          (currentUser?.authority || []).join(',') === resolvedRoles.join(',');
+
+        if (!isUnchanged) {
+          dispatch(
+            setUser({
+              id: resolvedShopId,
+              userName: name,
+              email: nextEmail,
+              avatar: nextAvatar,
+              role: resolvedRole,
+              authority: resolvedRoles,
+            })
+          );
+        }
       } catch {
         // Keep current state if endpoint is temporarily unreachable
       }
@@ -591,6 +583,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
   // Automatically refresh token in background 60s before accessToken expires while app is active
   useEffect(() => {
     if (!isHydrated || isCheckingAuth || !signedIn || isAuthPage || !accessToken) return;
+    if (attemptedRefreshTokensRef.current.has(accessToken)) return;
 
     const expMs = getJwtExpirationMs(accessToken);
     if (!expMs) return;
@@ -599,6 +592,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
     const delayMs = Math.max(0, expMs - Date.now() - refreshLeadTimeMs);
 
     const timer = setTimeout(async () => {
+      attemptedRefreshTokensRef.current.add(accessToken);
       try {
         await refreshAccessTokenSingleFlight();
       } catch (err: unknown) {
@@ -619,8 +613,6 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
     isAuthPage,
     accessToken,
     refreshToken,
-    user?.id,
-    user?.email,
     dispatch,
     router,
   ]);
@@ -792,7 +784,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
           setSearchQuery={(v) => dispatch(setGlobalSearch(v))}
           lowStockCount={metrics.lowStockProducts + metrics.outOfStockProducts}
           apiErrors={apiErrors}
-          onRetryApiErrors={() => void loadSpuAndCategories(true)}
+          onRetryApiErrors={() => void handleRetryApiErrors()}
           onClearApiErrors={() => dispatch(clearApiErrors())}
           user={user}
           onLogout={handleLogout}
@@ -835,7 +827,7 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
                 <div className="mt-6 flex items-center justify-center">
                   <button
                     type="button"
-                    onClick={() => void loadSpuAndCategories(true)}
+                    onClick={() => void handleRetryApiErrors()}
                     disabled={isRetryingApi}
                     className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white shadow-sm transition-all cursor-pointer"
                   >

@@ -133,7 +133,10 @@ function normalizeErrorMessage(message: string | undefined, status?: number): st
 
 export function handleAxiosError(error: unknown): NormalizedApiError {
   if (axios.isAxiosError(error)) {
-    const axiosError = error as AxiosError<any>;
+    const axiosError = error as AxiosError<{
+      message?: string;
+      errors?: unknown;
+    }>;
     const status = axiosError.response?.status || 500;
 
     return {

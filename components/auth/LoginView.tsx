@@ -12,7 +12,6 @@ import {
 } from '@/store/auth/sessionSlice';
 import { setUser, UserState } from '@/store/auth/userSlice';
 import {
-  DEFAULT_ACCOUNTS,
   RegisteredAccount,
   mergeDefaultAccounts,
   updateAccountInfo,
@@ -21,51 +20,27 @@ import { showToast } from '@/store/slices/uiSlice';
 import { apiSignIn } from '@/services/AuthService';
 import { Icons } from '@/components/ui/Icons';
 import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Checkbox';
 import { AuthSplitLayout } from '@/components/auth/AuthSplitLayout';
 import { QuickAccountSwitcher } from '@/components/auth/QuickAccountSwitcher';
 import { FieldTooltip } from '@/components/ui/FieldTooltip';
 import { useTranslation } from '@/lib/i18n/useTranslation';
-import { normalizeRoleKey } from '@/lib/auth/permissions';
+import { resolveRoleAndAuthorities } from '@/lib/auth/permissions';
+import { extractRolesFromJwt, extractUserIdFromJwt } from '@/lib/auth/jwt';
+import { isRecord } from '@/lib/utils/extract';
 
-function extractUserIdFromJwt(token?: string): string | undefined {
-  if (!token) return undefined;
-  const parts = token.split('.');
-  if (parts.length !== 3) return undefined;
-  try {
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const jsonPayload = decodeURIComponent(
-      atob(base64)
-        .split('')
-        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-        .join('')
-    );
-    const parsed = JSON.parse(jsonPayload) as Record<string, unknown>;
-    const uid = parsed.userId || parsed._id || parsed.id || parsed.sub;
-    return typeof uid === 'string' && uid ? uid : undefined;
-  } catch {
-    return undefined;
-  }
+function isApiPayloadError(data: Record<string, unknown> | undefined): boolean {
+  if (!data) return true;
+  if (data.status === 'error') return true;
+  if (typeof data.code === 'number' && data.code >= 400) return true;
+  if (typeof data.statusCode === 'number' && data.statusCode >= 400) return true;
+  return false;
 }
 
-function extractRolesFromJwt(token?: string): string[] {
-  if (!token) return [];
-  const parts = token.split('.');
-  if (parts.length !== 3) return [];
-  try {
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const jsonPayload = decodeURIComponent(
-      atob(base64)
-        .split('')
-        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-        .join('')
-    );
-    const parsed = JSON.parse(jsonPayload) as Record<string, unknown>;
-    if (Array.isArray(parsed.roles)) return parsed.roles.map(String);
-    if (typeof parsed.role === 'string') return [parsed.role];
-    return [];
-  } catch {
-    return [];
-  }
+function getAltDemoPassword(password: string): string | null {
+  if (password === 'novashop') return '123456';
+  if (password === '123456') return 'novashop';
+  return null;
 }
 
 export const LoginView: React.FC = () => {
@@ -146,127 +121,100 @@ export const LoginView: React.FC = () => {
     setError('');
 
     let effectivePassword = loginPassword;
-    let res;
-    let apiData: Record<string, any> | undefined;
+    let apiData: Record<string, unknown> | undefined;
+
+    const tryAltSignIn = async (currentPw: string) => {
+      const altPassword = getAltDemoPassword(currentPw);
+      if (!altPassword) return null;
+      try {
+        const altRes = await apiSignIn({
+          email: loginEmail.trim(),
+          password: altPassword,
+        });
+        const altApiData = isRecord(altRes.data) ? altRes.data : undefined;
+        if (altApiData && !isApiPayloadError(altApiData)) {
+          return { altPassword, altApiData };
+        }
+      } catch {
+        // Alt password attempt failed
+      }
+      return null;
+    };
 
     try {
-      res = await apiSignIn({
+      const res = await apiSignIn({
         email: loginEmail.trim(),
         password: effectivePassword,
       });
-      apiData = res.data as Record<string, any> | undefined;
+      apiData = isRecord(res.data) ? res.data : undefined;
     } catch (firstErr: unknown) {
-      // If authentication failed with 400/401, check if an alternate demo password exists
-      const altPassword =
-        effectivePassword === 'novashop'
-          ? '123456'
-          : effectivePassword === '123456'
-          ? 'novashop'
-          : null;
-
-      if (altPassword) {
-        try {
-          res = await apiSignIn({
-            email: loginEmail.trim(),
-            password: altPassword,
-          });
-          const altApiData = res.data as Record<string, any> | undefined;
-          if (
-            altApiData &&
-            altApiData.status !== 'error' &&
-            !(typeof altApiData.code === 'number' && altApiData.code >= 400) &&
-            !(typeof altApiData.statusCode === 'number' && altApiData.statusCode >= 400)
-          ) {
-            effectivePassword = altPassword;
-            apiData = altApiData;
-            setPassword(altPassword);
-          }
-        } catch {
-          // Both failed
-        }
-      }
-
-      if (!apiData) {
+      const altResult = await tryAltSignIn(effectivePassword);
+      if (altResult) {
+        effectivePassword = altResult.altPassword;
+        apiData = altResult.altApiData;
+        setPassword(altResult.altPassword);
+      } else {
         throw firstErr;
       }
     }
 
-    // If server responded 200 OK but payload indicates an error, check alt password
-    if (
-      apiData &&
-      (apiData.status === 'error' ||
-        (typeof apiData.code === 'number' && apiData.code >= 400) ||
-        (typeof apiData.statusCode === 'number' && apiData.statusCode >= 400))
-    ) {
-      const altPassword =
-        effectivePassword === 'novashop'
-          ? '123456'
-          : effectivePassword === '123456'
-          ? 'novashop'
-          : null;
-
-      if (altPassword) {
-        try {
-          const altRes = await apiSignIn({
-            email: loginEmail.trim(),
-            password: altPassword,
-          });
-          const altApiData = altRes.data as Record<string, any> | undefined;
-          if (
-            altApiData &&
-            altApiData.status !== 'error' &&
-            !(typeof altApiData.code === 'number' && altApiData.code >= 400) &&
-            !(typeof altApiData.statusCode === 'number' && altApiData.statusCode >= 400)
-          ) {
-            effectivePassword = altPassword;
-            apiData = altApiData;
-            setPassword(altPassword);
-          }
-        } catch {
-          // ignore
-        }
+    if (apiData && isApiPayloadError(apiData)) {
+      const altResult = await tryAltSignIn(effectivePassword);
+      if (altResult) {
+        effectivePassword = altResult.altPassword;
+        apiData = altResult.altApiData;
+        setPassword(altResult.altPassword);
       }
     }
 
-    if (
-      !apiData ||
-      apiData?.status === 'error' ||
-      (typeof apiData?.code === 'number' && apiData.code >= 400) ||
-      (typeof apiData?.statusCode === 'number' && apiData.statusCode >= 400)
-    ) {
+    if (!apiData || isApiPayloadError(apiData)) {
       setError(
-        apiData?.message ||
+        (typeof apiData?.message === 'string' && apiData.message) ||
           'Email hoặc mật khẩu không chính xác với tài khoản trong database. Vui lòng kiểm tra lại.'
       );
       return;
     }
 
-    const metadata = apiData?.metadata || apiData?.data || apiData;
-    const shopInfo =
-      metadata?.shop ||
-      metadata?.user ||
-      (metadata && (metadata._id || metadata.id || metadata.email || metadata.roles) ? metadata : {}) ||
-      {};
+    const metadata = (
+      isRecord(apiData.metadata)
+        ? apiData.metadata
+        : isRecord(apiData.data)
+          ? apiData.data
+          : apiData
+    ) as Record<string, unknown>;
+    const shopInfo = (
+      isRecord(metadata.shop)
+        ? metadata.shop
+        : isRecord(metadata.user)
+          ? metadata.user
+          : metadata._id || metadata.id || metadata.email || metadata.roles
+            ? metadata
+            : {}
+    ) as Record<string, unknown>;
+    const tokensObj = isRecord(metadata.tokens) ? metadata.tokens : null;
+    const rawAccessToken =
+      tokensObj?.accessToken ?? metadata.accessToken ?? metadata.token;
+    const rawRefreshToken =
+      tokensObj?.refreshToken ?? metadata.refreshToken;
     const accessToken =
-      metadata?.tokens?.accessToken ||
-      metadata?.accessToken ||
-      metadata?.token;
+      typeof rawAccessToken === 'string' ? rawAccessToken : undefined;
     const refreshToken =
-      metadata?.tokens?.refreshToken || metadata?.refreshToken;
+      typeof rawRefreshToken === 'string' ? rawRefreshToken : undefined;
 
-    if (!accessToken && !shopInfo?._id && !shopInfo?.id) {
+    if (!accessToken && !shopInfo._id && !shopInfo.id) {
       setError(
-        apiData?.message ||
+        (typeof apiData.message === 'string' && apiData.message) ||
           'Đăng nhập thất bại: Không nhận được dữ liệu xác thực từ database.'
       );
       return;
     }
 
-    const resolvedName =
-      shopInfo?.name ||
-      shopInfo?.userName ||
-      loginEmail.split('@')[0] ||
-      'Shop Admin';
+    const resolvedName = String(
+      shopInfo.name ||
+        shopInfo.userName ||
+        loginEmail.split('@')[0] ||
+        'Shop Admin'
+    );
     const initials = resolvedName
       .split(' ')
       .map((w: string) => w[0])
@@ -274,102 +222,48 @@ export const LoginView: React.FC = () => {
       .slice(0, 2)
       .toUpperCase();
 
-    const resolvedClientId =
-      shopInfo?._id ||
-      shopInfo?.id ||
-      shopInfo?.userId ||
-      metadata?.clientId ||
-      extractUserIdFromJwt(accessToken);
+    const resolvedClientId = String(
+      shopInfo._id ||
+        shopInfo.id ||
+        shopInfo.userId ||
+        metadata.clientId ||
+        extractUserIdFromJwt(accessToken) ||
+        ''
+    );
 
     const matchedAccount = accounts.find(
       (acc) => acc.email.toLowerCase() === loginEmail.trim().toLowerCase()
     );
 
     const jwtRoles = extractRolesFromJwt(accessToken);
-    const rawRoles: string[] =
-      (Array.isArray(shopInfo?.roles) && shopInfo.roles.length > 0 && shopInfo.roles) ||
-      (Array.isArray(metadata?.roles) && metadata.roles.length > 0 && metadata.roles) ||
-      (jwtRoles.length > 0 && jwtRoles) ||
-      (shopInfo?.role ? [shopInfo.role] : []) ||
-      (metadata?.role ? [metadata.role] : []) ||
-      matchedAccount?.user.authority ||
-      ['SHOP_OWNER'];
+    const shopRoles = Array.isArray(shopInfo.roles)
+      ? shopInfo.roles.map(String)
+      : [];
+    const metaRoles = Array.isArray(metadata.roles)
+      ? metadata.roles.map(String)
+      : [];
 
-    const normalizedRawRoles = rawRoles.map((r) => normalizeRoleKey(r));
-    const cleanEmail = loginEmail.trim().toLowerCase();
-
-    // Strict Role Resolution Hierarchy:
-    // 1. Root Platform Super Admin (admin@novashop.vn or explicit SUPER_ADMIN in rawRoles)
-    // 2. Category / Catalog Staff (catmanager@novashop.vn, CATEGORY_MANAGER, CATALOG_SPECIALIST)
-    // 3. Shop Owner / Merchant Scope (owneradmin@novashop.vn, owner@novashop.vn, or SHOP / SHOP_OWNER)
-    let resolvedRole = '';
-
-    const isRootSuperAdmin =
-      cleanEmail === 'admin@novashop.vn' ||
-      cleanEmail.startsWith('admin@') ||
-      normalizedRawRoles.includes('SUPER_ADMIN') ||
-      normalizeRoleKey(shopInfo?.role) === 'SUPER_ADMIN' ||
-      normalizeRoleKey(metadata?.role) === 'SUPER_ADMIN' ||
-      matchedAccount?.user.role === 'SUPER_ADMIN';
-
-    if (isRootSuperAdmin) {
-      resolvedRole = 'SUPER_ADMIN';
-    } else if (
-      cleanEmail === 'catmanager@novashop.vn' ||
-      cleanEmail === 'category@novashop.vn' ||
-      normalizedRawRoles.includes('CATEGORY_MANAGER') ||
-      matchedAccount?.user.role === 'CATEGORY_MANAGER'
-    ) {
-      resolvedRole = 'CATEGORY_MANAGER';
-    } else if (
-      cleanEmail === 'catalog@novashop.vn' ||
-      normalizedRawRoles.includes('CATALOG_SPECIALIST') ||
-      matchedAccount?.user.role === 'CATALOG_SPECIALIST'
-    ) {
-      resolvedRole = 'CATALOG_SPECIALIST';
-    } else if (
-      cleanEmail === 'owneradmin@novashop.vn' ||
-      cleanEmail === 'owner@novashop.vn' ||
-      normalizedRawRoles.includes('SHOP_OWNER') ||
-      normalizedRawRoles.includes('SHOP') ||
-      normalizedRawRoles.includes('STORE_OWNER') ||
-      normalizedRawRoles.includes('OWNER') ||
-      normalizedRawRoles.includes('CHỦ_GIAN_HÀNG') ||
-      matchedAccount?.user.role === 'SHOP_OWNER'
-    ) {
-      resolvedRole = 'SHOP_OWNER';
-    } else if (normalizedRawRoles.includes('ADMIN')) {
-      resolvedRole = 'SUPER_ADMIN';
-    } else {
-      resolvedRole = matchedAccount?.user.role || 'SHOP_OWNER';
-    }
-
-    const apiRolesFromSource: string[] | null =
-      (Array.isArray(shopInfo?.roles) && shopInfo.roles.length > 0 && shopInfo.roles) ||
-      (Array.isArray(metadata?.roles) && metadata.roles.length > 0 && metadata.roles) ||
-      (jwtRoles.length > 0 && jwtRoles) ||
-      null;
-
-    let resolvedRoles: string[] = [];
-    if (resolvedRole === 'SUPER_ADMIN') {
-      const baseApiRoles = apiRolesFromSource || rawRoles;
-      resolvedRoles = Array.from(new Set(['SUPER_ADMIN', 'admin', ...baseApiRoles]));
-    } else if (resolvedRole === 'SHOP_OWNER') {
-      const baseApiRoles = apiRolesFromSource || rawRoles;
-      resolvedRoles = Array.from(new Set([...baseApiRoles, 'SHOP_OWNER'])).filter(
-        (r) => normalizeRoleKey(r) !== 'SUPER_ADMIN'
-      );
-    } else if (apiRolesFromSource && apiRolesFromSource.length > 0) {
-      resolvedRoles = apiRolesFromSource;
-    } else {
-      resolvedRoles = [resolvedRole];
-    }
+    const { role: resolvedRole, authority: resolvedRoles } =
+      resolveRoleAndAuthorities({
+        email: loginEmail,
+        shopRole: typeof shopInfo.role === 'string' ? shopInfo.role : undefined,
+        metadataRole:
+          typeof metadata.role === 'string' ? metadata.role : undefined,
+        shopRoles,
+        metadataRoles: metaRoles,
+        jwtRoles,
+        fallbackRole: matchedAccount?.user.role,
+        fallbackAuthorities: matchedAccount?.user.authority,
+        includeAdminInSuperAdmin: true,
+      });
 
     const resolvedUser: UserState = {
       id: resolvedClientId,
       avatar: initials || matchedAccount?.user.avatar || 'SH',
       userName: resolvedName || matchedAccount?.user.userName || 'Shop Admin',
-      email: shopInfo?.email || loginEmail.trim(),
+      email:
+        (typeof shopInfo.email === 'string' && shopInfo.email) ||
+        loginEmail.trim(),
       role: resolvedRole,
       authority: resolvedRoles,
     };
@@ -564,15 +458,13 @@ export const LoginView: React.FC = () => {
           </div>
 
           <div className="flex items-center justify-between text-xs pt-1">
-            <label className="flex items-center gap-2 text-slate-600 dark:text-slate-400 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-              />
-              <span>{t('login.remember_me')}</span>
-            </label>
+            <Checkbox
+              size="sm"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              label={t('login.remember_me')}
+              labelClassName="[&_span]:text-xs [&_span]:font-normal [&_span]:text-slate-600 dark:[&_span]:text-slate-400"
+            />
             <span className="text-slate-400 text-[11px]">{t('login.demo_pw_hint')}</span>
           </div>
 

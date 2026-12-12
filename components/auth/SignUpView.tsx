@@ -17,6 +17,7 @@ import { showToast } from '@/store/slices/uiSlice';
 import { apiSignUp } from '@/services/AuthService';
 import { Icons } from '@/components/ui/Icons';
 import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Checkbox';
 import { AuthSplitLayout } from '@/components/auth/AuthSplitLayout';
 import { FieldTooltip } from '@/components/ui/FieldTooltip';
 import { useTranslation } from '@/lib/i18n/useTranslation';
@@ -685,24 +686,25 @@ export const SignUpView: React.FC = () => {
 
           {/* Agree Terms Checkbox */}
           <div className="pt-1">
-            <label className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={agreeTerms}
-                onChange={(e) => setAgreeTerms(e.target.checked)}
-                className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-              />
-              <span className="leading-relaxed inline-flex items-center gap-1">
-                <span>{t('signup.agree_terms')}</span>
-                <span className="text-rose-500 font-bold ml-0.5" title="Bắt buộc đồng ý điều khoản">*</span>
-                <FieldTooltip
-                  title="Ràng buộc Điều khoản"
-                  description="Thỏa thuận điều khoản dịch vụ và chính sách bảo mật của Market Mini Admin."
-                  warning="Bắt buộc phải tích chọn đồng ý thì mới có thể tạo tài khoản và kích hoạt gian hàng."
-                  position="top"
-                />
-              </span>
-            </label>
+            <Checkbox
+              size="sm"
+              align="start"
+              boxClassName="mt-0.5"
+              checked={agreeTerms}
+              onChange={(e) => setAgreeTerms(e.target.checked)}
+              label={
+                <span className="text-xs font-normal text-slate-600 dark:text-slate-400 leading-relaxed inline-flex items-center gap-1">
+                  <span>{t('signup.agree_terms')}</span>
+                  <span className="text-rose-500 font-bold ml-0.5" title="Bắt buộc đồng ý điều khoản">*</span>
+                  <FieldTooltip
+                    title="Ràng buộc Điều khoản"
+                    description="Thỏa thuận điều khoản dịch vụ và chính sách bảo mật của Market Mini Admin."
+                    warning="Bắt buộc phải tích chọn đồng ý thì mới có thể tạo tài khoản và kích hoạt gian hàng."
+                    position="top"
+                  />
+                </span>
+              }
+            />
           </div>
 
           <Button

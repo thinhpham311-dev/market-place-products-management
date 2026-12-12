@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import {
-  DEFAULT_ACCOUNTS,
   mergeDefaultAccounts,
   RegisteredAccount,
 } from '@/store/auth/accountsSlice';
@@ -19,7 +18,6 @@ import { setUser, userLoggedOut, UserState } from '@/store/auth/userSlice';
 import { showToast } from '@/store/slices/uiSlice';
 import { apiSignIn, apiSignOut } from '@/services/AuthService';
 import { Icons } from '@/components/ui/Icons';
-import { Button } from '@/components/ui/Button';
 import { AuthSplitLayout } from '@/components/auth/AuthSplitLayout';
 import {
   canManageCategoryAndBrand,
@@ -28,6 +26,17 @@ import {
   isShopOwner,
 } from '@/lib/auth/permissions';
 import { useTranslation } from '@/lib/i18n/useTranslation';
+
+function createFallbackCredentials(existingUserId?: string): {
+  customToken: string;
+  finalClientId: string;
+} {
+  const now = Date.now();
+  return {
+    customToken: `novashop-jwt-${now}`,
+    finalClientId: existingUserId || `shop-${now.toString(36)}`,
+  };
+}
 
 export const AccountSwitcherView: React.FC = () => {
   const router = useRouter();
@@ -93,9 +102,10 @@ export const AccountSwitcherView: React.FC = () => {
     setSwitchingEmail(acc.email);
 
     try {
-      let customToken = `novashop-jwt-${Date.now()}`;
+      const defaults = createFallbackCredentials(acc.user.id);
+      let customToken = defaults.customToken;
       let customRefreshToken: string | undefined = undefined;
-      let finalClientId = acc.user.id || `shop-${Date.now().toString(36)}`;
+      let finalClientId = defaults.finalClientId;
 
       try {
         const res = await apiSignIn({

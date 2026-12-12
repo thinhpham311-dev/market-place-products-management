@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ProductCategory } from '@/types/product';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { Icons } from '@/components/ui/Icons';
@@ -41,11 +41,18 @@ export const CategoryCard: React.FC<CategoryCardProps> = ({
   onToggleStatus,
 }) => {
   const { t, tc, tcd } = useTranslation();
-  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [expandedOverride, setExpandedOverride] = useState<{
+    base: boolean;
+    value: boolean;
+  } | null>(null);
+  const expanded =
+    expandedOverride && expandedOverride.base === defaultExpanded
+      ? expandedOverride.value
+      : defaultExpanded;
 
-  useEffect(() => {
-    setExpanded(defaultExpanded);
-  }, [defaultExpanded]);
+  const setExpanded = (updater: (prev: boolean) => boolean) => {
+    setExpandedOverride({ base: defaultExpanded, value: updater(expanded) });
+  };
 
   const children = category.children || [];
   const hasChildren = children.length > 0;

@@ -1,9 +1,15 @@
 import ApiService from "./ApiService";
+import { getApiKeyHeaders } from "./BaseService";
 import { ProductCategory } from "@/types/product";
 import {
-  NEXT_PUBLIC_API_KEY,
-  REQUEST_HEADER_API_KEY,
-} from "@/constants/api/api.constant";
+  extractIdString,
+  extractMetadataObject,
+  isRecord,
+  safeExtractString,
+  slugify,
+} from "@/lib/utils/extract";
+
+export { extractIdString, safeExtractString };
 
 export const NEXT_CATEGORY_ALL_LIST_ENDPOINT = "/api/category/all/list";
 export const NEXT_CATEGORY_CREATE_ENDPOINT = "/api/category/create";
@@ -33,27 +39,49 @@ export interface UpdateCategoryPayload {
   sort_order?: number;
 }
 
+const CATEGORY_ARRAY_KEYS = [
+  "categories",
+  "category",
+  "tree",
+  "children",
+  "items",
+  "list",
+  "results",
+  "docs",
+  "rows",
+  "data",
+] as const;
+
+const CATEGORY_CHILD_KEYS = [
+  "children",
+  "category_children",
+  "category_child",
+  "category_childs",
+  "childs",
+  "categories",
+  "subCategories",
+  "sub_categories",
+  "subcategories",
+  "child",
+  "items",
+  "nodes",
+] as const;
+
 export async function apiGetCategoryAllList(params?: Record<string, unknown>) {
-  return ApiService.fetchData<Record<string, any>>({
+  return ApiService.fetchData<Record<string, unknown>>({
     url: "/category/all/list",
     method: "get",
     params,
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    headers: getApiKeyHeaders(),
   });
 }
 
 export async function apiCreateCategory(payload: CreateCategoryPayload) {
-  return ApiService.fetchData<Record<string, any>>({
+  return ApiService.fetchData<Record<string, unknown>>({
     url: "/category/create",
     method: "post",
     data: payload,
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    headers: getApiKeyHeaders(),
   });
 }
 
@@ -106,33 +134,30 @@ export async function apiUpdateCategoryStatus(payload: UpdateCategoryPayload) {
     data.fallback_id = fallbackId;
   }
 
-  const apiKeyHeader = {
-    [REQUEST_HEADER_API_KEY]:
-      process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-  };
+  const headers = getApiKeyHeaders();
+  const encodedId = encodeURIComponent(primaryId);
 
   try {
-    return await ApiService.fetchData<Record<string, any>>({
-      url: `/category/update/${encodeURIComponent(primaryId)}`,
+    return await ApiService.fetchData<Record<string, unknown>>({
+      url: `/category/update/${encodedId}`,
       method: "patch",
       data,
-      headers: apiKeyHeader,
+      headers,
     });
-  } catch (err: unknown) {
+  } catch {
     try {
-      return await ApiService.fetchData<Record<string, any>>({
-        url: `/category/update/${encodeURIComponent(primaryId)}`,
+      return await ApiService.fetchData<Record<string, unknown>>({
+        url: `/category/update/${encodedId}`,
         method: "post",
         data,
-        headers: apiKeyHeader,
+        headers,
       });
     } catch {
-      // Fallback to dedicated status endpoint
-      return ApiService.fetchData<Record<string, any>>({
-        url: `/category/status`,
+      return ApiService.fetchData<Record<string, unknown>>({
+        url: "/category/status",
         method: "post",
         data,
-        headers: apiKeyHeader,
+        headers,
       });
     }
   }
@@ -150,14 +175,11 @@ export async function apiDeleteCategory(
       ? String(fallbackCategoryId).trim()
       : undefined;
 
-  return ApiService.fetchData<Record<string, any>>({
+  return ApiService.fetchData<Record<string, unknown>>({
     url: `/category/delete/${encodeURIComponent(primaryId)}`,
     method: "delete",
     params: fallbackId ? { fallback_id: fallbackId } : undefined,
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    headers: getApiKeyHeaders(),
   });
 }
 
@@ -170,16 +192,7 @@ export function buildCreateCategoryPayload(input: {
   category_active?: boolean;
 }): CreateCategoryPayload {
   const trimmedName = input.name.trim();
-  const resolvedSlug =
-    input.slug?.trim() ||
-    trimmedName
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/đ/g, "d")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)/g, "");
-
+  const resolvedSlug = input.slug?.trim() || slugify(trimmedName);
   const trimmedThumb = input.image?.trim() || "";
   const trimmedDesc = input.description?.trim() || "";
 
@@ -191,7 +204,9 @@ export function buildCreateCategoryPayload(input: {
     String(rawParent).trim() !== "null" &&
     String(rawParent).trim() !== "0" &&
     String(rawParent).trim() !== "root"
-      ? (typeof rawParent === "number" ? rawParent : String(rawParent).trim())
+      ? typeof rawParent === "number"
+        ? rawParent
+        : String(rawParent).trim()
       : null;
 
   const payload: CreateCategoryPayload = {
@@ -210,82 +225,70 @@ export function buildCreateCategoryPayload(input: {
 }
 
 export function extractCreatedCategory(
-  data: any,
-): Record<string, any> | null {
-  if (!data || typeof data !== "object") return null;
-  const metadata = data.metadata ?? data.data ?? data.result ?? data;
-  if (!metadata || typeof metadata !== "object") return null;
-  if (metadata.category && typeof metadata.category === "object") {
-    return metadata.category as Record<string, any>;
+  data: unknown,
+): Record<string, unknown> | null {
+  const metadata = extractMetadataObject(data);
+  if (!metadata) return null;
+  if (isRecord(metadata.category)) {
+    return metadata.category;
   }
-  return metadata as Record<string, any>;
+  return metadata;
 }
 
-function isCategoryLikeObject(val: unknown): val is Record<string, any> {
-  if (!val || typeof val !== "object" || Array.isArray(val)) return false;
-  const obj = val as Record<string, any>;
+function isCategoryLikeObject(val: unknown): val is Record<string, unknown> {
+  if (!isRecord(val)) return false;
   return Boolean(
-    obj.category_name ||
-      obj.name ||
-      obj.cat_name ||
-      obj.category_slug ||
-      obj.slug ||
-      obj.category_id !== undefined ||
-      obj._id !== undefined ||
-      obj.id !== undefined,
+    val.category_name ||
+      val.name ||
+      val.cat_name ||
+      val.category_slug ||
+      val.slug ||
+      val.category_id !== undefined ||
+      val._id !== undefined ||
+      val.id !== undefined,
   );
 }
 
-export function extractCategoryArray(data: any): Record<string, any>[] | null {
+export function extractCategoryArray(
+  data: unknown,
+): Record<string, unknown>[] | null {
   if (!data) return null;
-  if (Array.isArray(data)) return data;
-
-  const candidateKeys = [
-    "categories",
-    "category",
-    "tree",
-    "children",
-    "items",
-    "list",
-    "results",
-    "docs",
-    "rows",
-    "data",
-  ];
+  if (Array.isArray(data)) return data.filter(isRecord);
+  if (!isRecord(data)) return null;
 
   const findArrayInContainer = (
-    container: any,
+    container: unknown,
     depth = 0,
-  ): Record<string, any>[] | null => {
+  ): Record<string, unknown>[] | null => {
     if (!container || depth > 3) return null;
-    if (Array.isArray(container)) return container;
-    if (typeof container !== "object") return null;
+    if (Array.isArray(container)) return container.filter(isRecord);
+    if (!isRecord(container)) return null;
 
-    let fallbackEmptyArray: Record<string, any>[] | null = null;
+    let fallbackEmptyArray: Record<string, unknown>[] | null = null;
 
-    for (const key of candidateKeys) {
+    for (const key of CATEGORY_ARRAY_KEYS) {
       const val = container[key];
       if (Array.isArray(val)) {
-        if (val.length > 0) return val;
-        if (!fallbackEmptyArray) fallbackEmptyArray = val;
+        if (val.length > 0) return val.filter(isRecord);
+        if (!fallbackEmptyArray) fallbackEmptyArray = [];
       }
     }
 
     for (const [key, val] of Object.entries(container)) {
       if (key === "ancestors" || key === "category_ancestors") continue;
       if (Array.isArray(val)) {
-        if (val.length > 0 && val.some((item) => isCategoryLikeObject(item))) {
-          return val as Record<string, any>[];
+        if (val.length > 0 && val.some(isCategoryLikeObject)) {
+          return val.filter(isRecord);
         }
         if (!fallbackEmptyArray) {
-          fallbackEmptyArray = val as Record<string, any>[];
+          fallbackEmptyArray = val.filter(isRecord);
         }
       }
     }
 
-    for (const key of candidateKeys) {
+    for (const key of CATEGORY_ARRAY_KEYS) {
       const val = container[key];
-      if (val && typeof val === "object" && !Array.isArray(val)) {
+      if (isRecord(val)) {
         const nested = findArrayInContainer(val, depth + 1);
         if (nested && nested.length > 0) return nested;
         if (nested && !fallbackEmptyArray) fallbackEmptyArray = nested;
@@ -306,84 +309,6 @@ export function extractCategoryArray(data: any): Record<string, any>[] | null {
   }
 
   return findArrayInContainer(data, 0);
-}
-
-export function extractIdString(val: unknown): string | null {
-  if (val === null || val === undefined) return null;
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (
-      !trimmed ||
-      trimmed === "null" ||
-      trimmed === "undefined" ||
-      trimmed === "[object Object]"
-    ) {
-      return null;
-    }
-    return trimmed;
-  }
-  if (typeof val === "number") return String(val);
-  if (typeof val === "object") {
-    const obj = val as Record<string, any>;
-    const nested =
-      obj.$oid ??
-      obj._id ??
-      obj.category_id ??
-      obj.cat_id ??
-      obj.id ??
-      obj.value ??
-      obj.category_slug ??
-      obj.slug;
-    if (nested !== undefined && nested !== null && nested !== val) {
-      return extractIdString(nested);
-    }
-    if (
-      typeof (val as any).toString === "function" &&
-      (val as any).toString !== Object.prototype.toString
-    ) {
-      const s = String((val as any).toString()).trim();
-      if (s && s !== "[object Object]") return s;
-    }
-    return null;
-  }
-  return null;
-}
-
-export function safeExtractString(val: unknown, fallback = ""): string {
-  if (val === null || val === undefined) return fallback;
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (!trimmed || trimmed === "[object Object]") return fallback;
-    return trimmed;
-  }
-  if (typeof val === "number" || typeof val === "boolean") {
-    return String(val);
-  }
-  if (typeof val === "object") {
-    const obj = val as Record<string, any>;
-    const candidate =
-      obj.name ??
-      obj.category_name ??
-      obj.title ??
-      obj.label ??
-      obj.vi ??
-      obj.en ??
-      obj.value ??
-      obj.cat_name ??
-      obj.description ??
-      obj.category_description;
-    if (candidate !== undefined && candidate !== null && candidate !== val) {
-      const extracted = safeExtractString(candidate, "");
-      if (extracted) return extracted;
-    }
-    const idCandidate = obj._id ?? obj.category_id ?? obj.cat_id ?? obj.id;
-    if (idCandidate !== undefined && idCandidate !== null && idCandidate !== val) {
-      const extracted = safeExtractString(idCandidate, "");
-      if (extracted) return extracted;
-    }
-    return fallback;
-  }
-  return fallback;
 }
 
 function normalizeForCategoryMatch(val: unknown): string {
@@ -413,28 +338,12 @@ function extractParentIdentifier(rawParent: unknown): string | null {
 }
 
 function extractRawChildArray(
-  raw: Record<string, any>,
-): Record<string, any>[] | null {
-  const explicitKeys = [
-    "children",
-    "category_children",
-    "category_child",
-    "category_childs",
-    "childs",
-    "categories",
-    "subCategories",
-    "sub_categories",
-    "subcategories",
-    "child",
-    "items",
-    "nodes",
-  ];
-
-  for (const key of explicitKeys) {
-    if (Array.isArray(raw[key]) && raw[key].length > 0) {
-      const valid = raw[key].filter((item: unknown) =>
-        isCategoryLikeObject(item),
-      );
+  raw: Record<string, unknown>,
+): Record<string, unknown>[] | null {
+  for (const key of CATEGORY_CHILD_KEYS) {
+    const candidate = raw[key];
+    if (Array.isArray(candidate) && candidate.length > 0) {
+      const valid = candidate.filter(isCategoryLikeObject);
       if (valid.length > 0) return valid;
     }
   }
@@ -443,12 +352,12 @@ function extractRawChildArray(
     if (
       key === "ancestors" ||
       key === "category_ancestors" ||
-      explicitKeys.includes(key)
+      (CATEGORY_CHILD_KEYS as readonly string[]).includes(key)
     ) {
       continue;
     }
     if (Array.isArray(val) && val.length > 0) {
-      const valid = val.filter((item: unknown) => isCategoryLikeObject(item));
+      const valid = val.filter(isCategoryLikeObject);
       if (valid.length > 0) return valid;
     }
   }
@@ -457,18 +366,14 @@ function extractRawChildArray(
 }
 
 export function mapRawToCategory(
-  raw: Record<string, any>,
+  raw: Record<string, unknown>,
   idx = 0,
   fallbackParentId: string | null = null,
   pathPrefix = "",
 ): ProductCategory {
   const pathKey = pathPrefix ? `${pathPrefix}-${idx}` : String(idx);
   const rawNameCandidate =
-    raw.category_name ??
-    raw.cat_name ??
-    raw.name ??
-    raw.label ??
-    raw.title;
+    raw.category_name ?? raw.cat_name ?? raw.name ?? raw.label ?? raw.title;
   const name =
     safeExtractString(rawNameCandidate, "") || `Danh mục #${idx + 1}`;
 
@@ -476,13 +381,7 @@ export function mapRawToCategory(
   const extractedSlug = safeExtractString(rawSlugCandidate, "");
   const slug =
     (extractedSlug && extractedSlug !== "object-object" ? extractedSlug : "") ||
-    name
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/đ/g, "d")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)/g, "") ||
+    slugify(name) ||
     `danh-muc-${pathKey}`;
 
   const rawId =
@@ -494,12 +393,7 @@ export function mapRawToCategory(
     (slug ? `${slug}-${pathKey}` : null);
 
   const id =
-    rawId !== null &&
-    rawId !== undefined &&
-    String(rawId).trim() !== "" &&
-    String(rawId).trim() !== "[object Object]"
-      ? String(rawId).trim()
-      : `cat-${pathKey}`;
+    rawId && rawId !== "[object Object]" ? rawId : `cat-${pathKey}`;
 
   const rawCatId = raw.category_id ?? raw.cat_id;
   const categoryId =
@@ -508,7 +402,9 @@ export function mapRawToCategory(
       : typeof rawCatId === "string" &&
           rawCatId.trim() !== "" &&
           rawCatId.trim() !== "[object Object]"
-        ? (!Number.isNaN(Number(rawCatId)) ? Number(rawCatId) : rawCatId.trim())
+        ? !Number.isNaN(Number(rawCatId))
+          ? Number(rawCatId)
+          : rawCatId.trim()
         : undefined;
 
   const rawDescCandidate =
@@ -574,18 +470,21 @@ export function mapRawToCategory(
   const left =
     typeof rawLeft === "number" && !Number.isNaN(rawLeft)
       ? rawLeft
-      : typeof rawLeft === "string" && rawLeft.trim() !== "" && !Number.isNaN(Number(rawLeft))
+      : typeof rawLeft === "string" &&
+          rawLeft.trim() !== "" &&
+          !Number.isNaN(Number(rawLeft))
         ? Number(rawLeft)
         : undefined;
   const right =
     typeof rawRight === "number" && !Number.isNaN(rawRight)
       ? rawRight
-      : typeof rawRight === "string" && rawRight.trim() !== "" && !Number.isNaN(Number(rawRight))
+      : typeof rawRight === "string" &&
+          rawRight.trim() !== "" &&
+          !Number.isNaN(Number(rawRight))
         ? Number(rawRight)
         : undefined;
 
   const rawChildren = extractRawChildArray(raw);
-
   const children = rawChildren
     ? rawChildren.map((child, childIdx) =>
         mapRawToCategory(child, childIdx, id, pathKey),
@@ -612,7 +511,7 @@ export function mapRawToCategory(
 }
 
 export function mapRawCategoryList(
-  rawList: Record<string, any>[],
+  rawList: Record<string, unknown>[],
 ): ProductCategory[] {
   const mappedRoots = rawList.map((item, idx) =>
     mapRawToCategory(item, idx, null, String(idx)),
@@ -633,12 +532,11 @@ export function mapRawCategoryList(
             : existing?.parentId && existing.parentId !== item.id
               ? existing.parentId
               : null;
-      const merged: ProductCategory = {
+      byId.set(item.id, {
         ...(existing || {}),
         ...item,
         parentId: effectiveParentId,
-      };
-      byId.set(item.id, merged);
+      });
 
       if (item.children && item.children.length > 0) {
         collectAll(item.children, item.id);
@@ -655,6 +553,15 @@ export function buildCategoryTree(
 ): ProductCategory[] {
   const nodeMap = new Map<string, ProductCategory>();
   const aliasMap = new Map<string, string>();
+
+  const registerAlias = (rawKey: string, targetId: string) => {
+    const trimmed = rawKey.trim();
+    if (!trimmed) return;
+    aliasMap.set(trimmed, targetId);
+    aliasMap.set(trimmed.toLowerCase(), targetId);
+    const normalized = normalizeForCategoryMatch(trimmed);
+    if (normalized) aliasMap.set(normalized, targetId);
+  };
 
   const registerNode = (
     cat: ProductCategory,
@@ -673,30 +580,12 @@ export function buildCategoryTree(
       children: [],
     });
 
-    // Register all aliases for robust parent-child resolution
-    const idStr = String(cat.id).trim();
-    aliasMap.set(idStr, cat.id);
-    aliasMap.set(idStr.toLowerCase(), cat.id);
-
+    registerAlias(String(cat.id), cat.id);
     if (cat.categoryId !== undefined && cat.categoryId !== null) {
-      const catIdStr = String(cat.categoryId).trim();
-      aliasMap.set(catIdStr, cat.id);
-      aliasMap.set(catIdStr.toLowerCase(), cat.id);
+      registerAlias(String(cat.categoryId), cat.id);
     }
-    if (cat.slug) {
-      const slugStr = cat.slug.trim();
-      aliasMap.set(slugStr, cat.id);
-      aliasMap.set(slugStr.toLowerCase(), cat.id);
-      const normSlug = normalizeForCategoryMatch(slugStr);
-      if (normSlug) aliasMap.set(normSlug, cat.id);
-    }
-    if (cat.name) {
-      const nameStr = cat.name.trim();
-      aliasMap.set(nameStr, cat.id);
-      aliasMap.set(nameStr.toLowerCase(), cat.id);
-      const normName = normalizeForCategoryMatch(nameStr);
-      if (normName) aliasMap.set(normName, cat.id);
-    }
+    if (cat.slug) registerAlias(cat.slug, cat.id);
+    if (cat.name) registerAlias(cat.name, cat.id);
 
     if (cat.children && cat.children.length > 0) {
       for (const child of cat.children) {
@@ -710,23 +599,27 @@ export function buildCategoryTree(
   }
 
   const parentOf = new Map<string, string>();
-  const wouldCreateCycle = (childId: string, targetParentId: string): boolean => {
+  const wouldCreateCycle = (
+    childId: string,
+    targetParentId: string,
+  ): boolean => {
     let cursor: string | undefined = targetParentId;
     const visited = new Set<string>();
     while (cursor) {
-      if (cursor === childId) return true;
-      if (visited.has(cursor)) return true;
+      if (cursor === childId || visited.has(cursor)) return true;
       visited.add(cursor);
       cursor = parentOf.get(cursor);
     }
     return false;
   };
 
-  const attachChild = (parentId: string, childNode: ProductCategory): boolean => {
+  const attachChild = (
+    parentId: string,
+    childNode: ProductCategory,
+  ): boolean => {
     if (parentId === childNode.id) return false;
     const parentNode = nodeMap.get(parentId);
-    if (!parentNode) return false;
-    if (wouldCreateCycle(childNode.id, parentId)) return false;
+    if (!parentNode || wouldCreateCycle(childNode.id, parentId)) return false;
 
     if (!parentNode.children) {
       parentNode.children = [];
@@ -738,7 +631,6 @@ export function buildCategoryTree(
     return true;
   };
 
-  // Pass 1: Attach using explicit parentId / children relationship
   for (const node of nodeMap.values()) {
     if (!node.parentId) continue;
     const rawParentKey = String(node.parentId).trim();
@@ -746,16 +638,9 @@ export function buildCategoryTree(
 
     let resolvedParentId: string | undefined =
       aliasMap.get(rawParentKey) ??
-      aliasMap.get(rawParentKey.toLowerCase());
+      aliasMap.get(rawParentKey.toLowerCase()) ??
+      aliasMap.get(normalizeForCategoryMatch(rawParentKey));
 
-    if (!resolvedParentId) {
-      const normParent = normalizeForCategoryMatch(rawParentKey);
-      if (normParent) {
-        resolvedParentId = aliasMap.get(normParent);
-      }
-    }
-
-    // Direct fallback match across all registered nodes
     if (!resolvedParentId) {
       const lowerKey = rawParentKey.toLowerCase();
       const normKey = normalizeForCategoryMatch(rawParentKey);
@@ -767,8 +652,12 @@ export function buildCategoryTree(
             String(candidate.categoryId).toLowerCase() === lowerKey) ||
           (candidate.slug && candidate.slug.toLowerCase() === lowerKey) ||
           (candidate.name && candidate.name.toLowerCase().trim() === lowerKey) ||
-          (normKey && candidate.name && normalizeForCategoryMatch(candidate.name) === normKey) ||
-          (normKey && candidate.slug && normalizeForCategoryMatch(candidate.slug) === normKey)
+          (normKey &&
+            candidate.name &&
+            normalizeForCategoryMatch(candidate.name) === normKey) ||
+          (normKey &&
+            candidate.slug &&
+            normalizeForCategoryMatch(candidate.slug) === normKey)
         ) {
           resolvedParentId = candidate.id;
           break;
@@ -781,7 +670,6 @@ export function buildCategoryTree(
     }
   }
 
-  // Pass 2: If nodes have Nested Set Model (category_left / category_right) and no parent attached yet
   const allNodes = Array.from(nodeMap.values());
   const nodesWithLeftRight = allNodes.filter(
     (n) =>
@@ -817,19 +705,39 @@ export function buildCategoryTree(
     }
   }
 
-  const roots: ProductCategory[] = [];
-  for (const node of nodeMap.values()) {
-    if (!parentOf.has(node.id)) {
-      roots.push(node);
-    }
-  }
+  const roots = Array.from(nodeMap.values()).filter(
+    (node) => !parentOf.has(node.id),
+  );
 
-  // Safety fallback: if all nodes somehow had parents, return all nodes at root so nothing is hidden
   if (roots.length === 0 && nodeMap.size > 0) {
     return Array.from(nodeMap.values());
   }
 
   return roots;
+}
+
+export function matchesProductCategoryKeys(
+  product: { categoryId?: string; category?: string; product_category?: unknown[] },
+  keys: Set<string>,
+): boolean {
+  if (product.categoryId && keys.has(String(product.categoryId))) return true;
+  if (product.category) {
+    const catStr = String(product.category).trim();
+    if (keys.has(catStr) || keys.has(catStr.toLowerCase())) return true;
+  }
+  if (Array.isArray(product.product_category)) {
+    return product.product_category.some((cid) => {
+      const objId = extractIdString(cid);
+      if (objId && (keys.has(objId) || keys.has(objId.toLowerCase()))) return true;
+      const objName = safeExtractString(cid, "").trim();
+      return Boolean(
+        objName &&
+          objName !== "[object Object]" &&
+          (keys.has(objName) || keys.has(objName.toLowerCase())),
+      );
+    });
+  }
+  return false;
 }
 
 export function flattenCategoryTreeWithDepth(

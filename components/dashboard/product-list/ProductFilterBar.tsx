@@ -2,7 +2,10 @@
 
 import React, { useMemo } from 'react';
 import { ProductCategory, Product, ProductFilterState, ProductStatus } from '@/types/product';
-import { buildCategoryTree } from '@/services/CategoryService';
+import {
+  buildCategoryTree,
+  matchesProductCategoryKeys,
+} from '@/services/CategoryService';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { Icons } from '@/components/ui/Icons';
 import { Button } from '@/components/ui/Button';
@@ -79,28 +82,7 @@ export const ProductFilterBar: React.FC<ProductFilterBarProps> = ({
 
     const countProductsForKeys = (keys: Set<string>): number => {
       if (!products || products.length === 0) return 0;
-      return products.filter((p) => {
-        if (p.categoryId && keys.has(String(p.categoryId))) return true;
-        if (p.category) {
-          const s = String(p.category).trim();
-          if (keys.has(s) || keys.has(s.toLowerCase())) return true;
-        }
-        if (Array.isArray(p.product_category)) {
-          return p.product_category.some((cid) => {
-            if (typeof cid === 'object' && cid !== null) {
-              const objId = (cid as any).id || (cid as any)._id;
-              const objName = (cid as any).name || (cid as any).category_name;
-              return (
-                (objId && keys.has(String(objId))) ||
-                (objName && (keys.has(String(objName)) || keys.has(String(objName).toLowerCase())))
-              );
-            }
-            const s = String(cid).trim();
-            return s && s !== '[object Object]' && (keys.has(s) || keys.has(s.toLowerCase()));
-          });
-        }
-        return false;
-      }).length;
+      return products.filter((p) => matchesProductCategoryKeys(p, keys)).length;
     };
 
     const items: Array<{

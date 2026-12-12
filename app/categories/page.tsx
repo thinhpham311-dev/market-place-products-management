@@ -16,16 +16,7 @@ import {
   extractCategoryArray,
   mapRawCategoryList,
 } from '@/services/CategoryService';
-import {
-  apiGetDraftedSpuList,
-  apiGetPublishedSpuList,
-  extractSpuArray,
-  mapSpuToProduct,
-} from '@/services/ProductService';
-import {
-  setDraftedProducts,
-  setPublishedProducts,
-} from '@/store/slices/productsSlice';
+import { syncAllSpuProducts } from '@/lib/sync/spuSync';
 import { useHydrated } from '@/store/StoreProvider';
 import { ProductCategory } from '@/types/product';
 import { CategoryManager } from '@/components/dashboard/CategoryManager';
@@ -42,7 +33,6 @@ export default function CategoriesPage() {
   const categories = useAppSelector((s) => s.categories.items);
   const products = useAppSelector((s) => s.products.items);
   const signedIn = useAppSelector((s) => s.auth.session.signedIn);
-  const accessToken = useAppSelector((s) => s.auth.session.token);
 
   const [pendingCategoryId, setPendingCategoryId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -66,41 +56,34 @@ export default function CategoriesPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [isHydrated, signedIn, accessToken, dispatch]);
-
-  useEffect(() => {
-    void fetchCategories();
-  }, [fetchCategories]);
+  }, [isHydrated, signedIn, dispatch]);
 
   useEffect(() => {
     if (!isHydrated || !signedIn) return;
-    if (products.length === 0) {
-      void Promise.allSettled([
-        apiGetPublishedSpuList(),
-        apiGetDraftedSpuList(),
-      ]).then(([pubRes, draftRes]) => {
-        if (pubRes.status === 'fulfilled') {
-          const rawPub = extractSpuArray(pubRes.value.data);
-          if (Array.isArray(rawPub)) {
-            dispatch(
-              setPublishedProducts(
-                rawPub.map((item, idx) => mapSpuToProduct(item, idx, 'active'))
-              )
-            );
-          }
+    let cancelled = false;
+    apiGetCategoryAllList()
+      .then((res) => {
+        if (cancelled) return;
+        const rawCategories = extractCategoryArray(res.data);
+        if (Array.isArray(rawCategories)) {
+          dispatch(setCategories(mapRawCategoryList(rawCategories)));
         }
-        if (draftRes.status === 'fulfilled') {
-          const rawDraft = extractSpuArray(draftRes.value.data);
-          if (Array.isArray(rawDraft)) {
-            dispatch(
-              setDraftedProducts(
-                rawDraft.map((item, idx) => mapSpuToProduct(item, idx, 'draft'))
-              )
-            );
-          }
-        }
+      })
+      .catch(() => {
+        // Keep existing categories state if upstream API is unreachable
       });
-    }
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated, signedIn, dispatch]);
+
+  useEffect(() => {
+    if (!isHydrated || !signedIn || products.length > 0) return;
+    let cancelled = false;
+    void syncAllSpuProducts(dispatch, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [isHydrated, signedIn, products.length, dispatch]);
 
   const targetCategory = categories.find((c) => c.id === pendingCategoryId);

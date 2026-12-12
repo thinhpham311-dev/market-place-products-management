@@ -9,8 +9,9 @@ import { Icons } from '@/components/ui/Icons';
 import { ConfirmDeleteModal } from '@/components/ui/ConfirmDeleteModal';
 import { ProductAttributeSection } from './ProductAttributeSection';
 import { useAppSelector } from '@/store/hooks';
-import { useCategoryBrandPermission } from '@/lib/auth/permissions';
 import { useTranslation } from '@/lib/i18n/useTranslation';
+import { useCategoryBrandPermission } from '@/lib/auth/permissions';
+import { extractIdString, safeExtractString } from '@/lib/utils/extract';
 
 interface BasicInfoTabProps {
   name: string;
@@ -61,7 +62,7 @@ export const BasicInfoTab: React.FC<BasicInfoTabProps> = ({
   setProductAttributes,
   isEdit = false,
 }) => {
-  const { t, tc } = useTranslation();
+  const { tc } = useTranslation();
   const { canManage } = useCategoryBrandPermission();
   const brands = useAppSelector((s) => s.brands?.items || []);
 
@@ -70,13 +71,7 @@ export const BasicInfoTab: React.FC<BasicInfoTabProps> = ({
   const [categoryItemInput, setCategoryItemInput] = useState('');
 
   const getCatItemText = (catItem: unknown): string => {
-    if (catItem === null || catItem === undefined) return '';
-    if (typeof catItem === 'object') {
-      const obj = catItem as Record<string, any>;
-      return String(obj.id || obj._id || obj.name || obj.category_name || '');
-    }
-    const s = String(catItem).trim();
-    return s === '[object Object]' ? '' : s;
+    return extractIdString(catItem) || safeExtractString(catItem, '');
   };
 
   const activeCategories = useMemo(

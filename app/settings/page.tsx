@@ -6,6 +6,7 @@ import { useAppDispatch } from '@/store/hooks';
 import { showToast } from '@/store/slices/uiSlice';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Checkbox';
 import { Icons } from '@/components/ui/Icons';
 import { ThemeSelectorCards, SidebarThemeSelector } from '@/components/ui/ThemeToggle';
 import { LanguageSelectorCards } from '@/components/ui/LanguageSwitcher';
@@ -146,7 +147,11 @@ function SettingsPageContent() {
                   {t('settings.low_stock_toggle_desc')}
                 </p>
               </div>
-              <input type="checkbox" defaultChecked className="w-4 h-4 rounded text-indigo-600" />
+              <Checkbox
+                defaultChecked
+                size="md"
+                aria-label={t('settings.low_stock_toggle')}
+              />
             </div>
 
             <div className="flex items-center justify-between p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
@@ -158,7 +163,11 @@ function SettingsPageContent() {
                   {t('settings.realtime_sync_toggle_desc')}
                 </p>
               </div>
-              <input type="checkbox" defaultChecked className="w-4 h-4 rounded text-indigo-600" />
+              <Checkbox
+                defaultChecked
+                size="md"
+                aria-label={t('settings.realtime_sync_toggle')}
+              />
             </div>
 
             <div className="pt-2">

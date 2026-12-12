@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { IShop } from '@/types/scope';
 import { Icons } from '@/components/ui/Icons';
 import { Button } from '@/components/ui/Button';
@@ -21,30 +21,43 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   onClose,
   onSave,
 }) => {
-  const [form, setForm] = useState<ShopFormData>(emptyShopForm);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    if (editingShop) {
-      setForm({
-        id: editingShop.id,
-        name: editingShop.name,
-        code: editingShop.code,
-        address: editingShop.address,
-        phone: editingShop.phone,
-        ownerName: editingShop.ownerName,
-        status: editingShop.status,
-      });
-    } else {
-      setForm({
-        ...emptyShopForm,
-        code: defaultCode,
-      });
-    }
-  }, [isOpen, editingShop, defaultCode]);
-
   if (!isOpen) return null;
+
+  const modalKey = editingShop ? `edit-${editingShop.id}` : `new-${defaultCode}`;
+
+  return (
+    <ShopModalInner
+      key={modalKey}
+      editingShop={editingShop}
+      defaultCode={defaultCode}
+      onClose={onClose}
+      onSave={onSave}
+    />
+  );
+};
+
+const ShopModalInner: React.FC<Omit<ShopModalProps, 'isOpen'>> = ({
+  editingShop,
+  defaultCode = 'SHOP-NEW',
+  onClose,
+  onSave,
+}) => {
+  const [form, setForm] = useState<ShopFormData>(() =>
+    editingShop
+      ? {
+          id: editingShop.id,
+          name: editingShop.name,
+          code: editingShop.code,
+          address: editingShop.address,
+          phone: editingShop.phone,
+          ownerName: editingShop.ownerName,
+          status: editingShop.status,
+        }
+      : {
+          ...emptyShopForm,
+          code: defaultCode,
+        }
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

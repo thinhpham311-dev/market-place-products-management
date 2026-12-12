@@ -195,6 +195,115 @@ export function canManageCategoryAndBrand(
   return false;
 }
 
+export function resolveRoleAndAuthorities(params: {
+  email: string;
+  shopRole?: string;
+  metadataRole?: string;
+  shopRoles?: string[];
+  metadataRoles?: string[];
+  jwtRoles?: string[];
+  fallbackRole?: string;
+  fallbackAuthorities?: string[];
+  includeAdminInSuperAdmin?: boolean;
+}): { role: string; authority: string[] } {
+  const {
+    email,
+    shopRole,
+    metadataRole,
+    shopRoles = [],
+    metadataRoles = [],
+    jwtRoles = [],
+    fallbackRole,
+    fallbackAuthorities = [],
+    includeAdminInSuperAdmin = false,
+  } = params;
+
+  const cleanEmail = email.trim().toLowerCase();
+  const rawRoles: string[] =
+    (shopRoles.length > 0 && shopRoles) ||
+    (metadataRoles.length > 0 && metadataRoles) ||
+    (jwtRoles.length > 0 && jwtRoles) ||
+    (shopRole ? [shopRole] : []) ||
+    (metadataRole ? [metadataRole] : []) ||
+    (fallbackAuthorities.length > 0 && fallbackAuthorities) ||
+    ['SHOP_OWNER'];
+
+  const normalizedRawRoles = rawRoles.map((r) => normalizeRoleKey(r));
+
+  const isRootSuperAdmin =
+    cleanEmail === 'admin@novashop.vn' ||
+    cleanEmail.startsWith('admin@') ||
+    normalizedRawRoles.includes('SUPER_ADMIN') ||
+    normalizeRoleKey(shopRole) === 'SUPER_ADMIN' ||
+    normalizeRoleKey(metadataRole) === 'SUPER_ADMIN' ||
+    fallbackRole === 'SUPER_ADMIN';
+
+  let resolvedRole = '';
+  if (isRootSuperAdmin) {
+    resolvedRole = 'SUPER_ADMIN';
+  } else if (
+    cleanEmail === 'catmanager@novashop.vn' ||
+    cleanEmail === 'category@novashop.vn' ||
+    normalizedRawRoles.includes('CATEGORY_MANAGER') ||
+    normalizeRoleKey(shopRole) === 'CATEGORY_MANAGER' ||
+    fallbackRole === 'CATEGORY_MANAGER'
+  ) {
+    resolvedRole = 'CATEGORY_MANAGER';
+  } else if (
+    cleanEmail === 'catalog@novashop.vn' ||
+    normalizedRawRoles.includes('CATALOG_SPECIALIST') ||
+    normalizeRoleKey(shopRole) === 'CATALOG_SPECIALIST' ||
+    fallbackRole === 'CATALOG_SPECIALIST'
+  ) {
+    resolvedRole = 'CATALOG_SPECIALIST';
+  } else if (
+    cleanEmail === 'owneradmin@novashop.vn' ||
+    cleanEmail === 'owner@novashop.vn' ||
+    normalizedRawRoles.includes('SHOP_OWNER') ||
+    normalizedRawRoles.includes('SHOP') ||
+    normalizedRawRoles.includes('STORE_OWNER') ||
+    normalizedRawRoles.includes('OWNER') ||
+    normalizedRawRoles.includes('CHỦ_GIAN_HÀNG') ||
+    fallbackRole === 'SHOP_OWNER'
+  ) {
+    resolvedRole = 'SHOP_OWNER';
+  } else if (normalizedRawRoles.includes('ADMIN')) {
+    resolvedRole = 'SUPER_ADMIN';
+  } else {
+    resolvedRole = fallbackRole || 'SHOP_OWNER';
+  }
+
+  const apiRolesFromSource: string[] | null =
+    (shopRoles.length > 0 && shopRoles) ||
+    (metadataRoles.length > 0 && metadataRoles) ||
+    (jwtRoles.length > 0 && jwtRoles) ||
+    (shopRole && !includeAdminInSuperAdmin ? [shopRole] : null) ||
+    null;
+
+  let authority: string[] = [];
+  if (resolvedRole === 'SUPER_ADMIN') {
+    const baseRoles = apiRolesFromSource || rawRoles;
+    authority = Array.from(
+      new Set([
+        'SUPER_ADMIN',
+        ...(includeAdminInSuperAdmin ? ['admin'] : []),
+        ...baseRoles,
+      ])
+    );
+  } else if (resolvedRole === 'SHOP_OWNER') {
+    const baseRoles = apiRolesFromSource || rawRoles;
+    authority = Array.from(new Set([...baseRoles, 'SHOP_OWNER'])).filter(
+      (r) => normalizeRoleKey(r) !== 'SUPER_ADMIN'
+    );
+  } else if (apiRolesFromSource && apiRolesFromSource.length > 0) {
+    authority = apiRolesFromSource;
+  } else {
+    authority = [resolvedRole];
+  }
+
+  return { role: resolvedRole, authority };
+}
+
 /**
  * React hook to quickly inspect category & brand permission in components.
  */

@@ -8,19 +8,14 @@ import {
   deleteProduct,
   publishProduct,
   unpublishProduct,
-  setDraftedProducts,
-  setPublishedProducts,
 } from '@/store/slices/productsSlice';
 import { showErrorToast, showToast } from '@/store/slices/uiSlice';
 import {
-  apiGetDraftedSpuList,
-  apiGetPublishedSpuList,
   apiPublishSpu,
   apiUnpublishSpu,
-  extractSpuArray,
   isProductPublished,
-  mapSpuToProduct,
 } from '@/services/ProductService';
+import { syncAllSpuProducts } from '@/lib/sync/spuSync';
 import { getApiErrorMessage } from '@/lib/http/handleAxiosError';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { Button } from '@/components/ui/Button';
@@ -58,30 +53,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
       );
       dispatch(showToast(`Đã xuất bản sản phẩm "${tp(product.name)}" thành công!`));
 
-      const [publishedRes, draftedRes] = await Promise.allSettled([
-        apiGetPublishedSpuList(),
-        apiGetDraftedSpuList(),
-      ]);
-      if (publishedRes.status === 'fulfilled') {
-        const rawPublished = extractSpuArray(publishedRes.value.data);
-        if (Array.isArray(rawPublished)) {
-          dispatch(
-            setPublishedProducts(
-              rawPublished.map((item, idx) => mapSpuToProduct(item, idx, 'active'))
-            )
-          );
-        }
-      }
-      if (draftedRes.status === 'fulfilled') {
-        const rawDrafted = extractSpuArray(draftedRes.value.data);
-        if (Array.isArray(rawDrafted)) {
-          dispatch(
-            setDraftedProducts(
-              rawDrafted.map((item, idx) => mapSpuToProduct(item, idx, 'draft'))
-            )
-          );
-        }
-      }
+      await syncAllSpuProducts(dispatch);
     } catch (error: unknown) {
       dispatch(showErrorToast(getApiErrorMessage(error)));
     } finally {
@@ -97,30 +69,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
       dispatch(unpublishProduct(product.id));
       dispatch(showToast(`Đã gỡ xuất bản sản phẩm "${tp(product.name)}" thành công!`));
 
-      const [publishedRes, draftedRes] = await Promise.allSettled([
-        apiGetPublishedSpuList(),
-        apiGetDraftedSpuList(),
-      ]);
-      if (publishedRes.status === 'fulfilled') {
-        const rawPublished = extractSpuArray(publishedRes.value.data);
-        if (Array.isArray(rawPublished)) {
-          dispatch(
-            setPublishedProducts(
-              rawPublished.map((item, idx) => mapSpuToProduct(item, idx, 'active'))
-            )
-          );
-        }
-      }
-      if (draftedRes.status === 'fulfilled') {
-        const rawDrafted = extractSpuArray(draftedRes.value.data);
-        if (Array.isArray(rawDrafted)) {
-          dispatch(
-            setDraftedProducts(
-              rawDrafted.map((item, idx) => mapSpuToProduct(item, idx, 'draft'))
-            )
-          );
-        }
-      }
+      await syncAllSpuProducts(dispatch);
     } catch (error: unknown) {
       dispatch(showErrorToast(getApiErrorMessage(error)));
     } finally {

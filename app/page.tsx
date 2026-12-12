@@ -60,7 +60,7 @@ export default function DashboardPage() {
       }
       router.replace(`/?${params.toString()}`, { scroll: false });
     }
-  }, [searchParams, router, user?.id, isCatManager]);
+  }, [searchParams, router, user?.id, isCatManager, isSuper]);
 
   const handleOpenCreate = () => {
     if (isCatManager) return;

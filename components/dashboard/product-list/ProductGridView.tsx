@@ -7,6 +7,7 @@ import { useTranslation } from '@/lib/i18n/useTranslation';
 import { Icons } from '@/components/ui/Icons';
 import { StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Checkbox';
 
 interface ProductGridViewProps {
   products: Product[];
@@ -111,11 +112,12 @@ export const ProductGridView: React.FC<ProductGridViewProps> = ({
               />
               {/* Checkbox & Drag Priority Badge */}
               <div className="absolute top-2.5 left-2.5 z-10 flex items-center gap-1.5">
-                <input
-                  type="checkbox"
+                <Checkbox
+                  size="sm"
                   checked={isSelected}
                   onChange={() => onToggleSelect(p.id)}
-                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer shadow bg-white"
+                  aria-label={`Chọn ${translatedName}`}
+                  boxClassName="shadow-sm bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs"
                 />
                 <div
                   draggable

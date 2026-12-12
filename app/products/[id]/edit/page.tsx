@@ -3,23 +3,17 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import {
-  setDraftedProducts,
-  setPublishedProducts,
-  updateProduct,
-} from '@/store/slices/productsSlice';
+import { updateProduct } from '@/store/slices/productsSlice';
 import { setCategories } from '@/store/slices/categoriesSlice';
 import { setActiveTab, showErrorToast, showToast } from '@/store/slices/uiSlice';
 import { getApiErrorMessage } from '@/lib/http/handleAxiosError';
 import {
-  apiGetDraftedSpuList,
-  apiGetPublishedSpuList,
   apiUpdateSpu,
   buildUpdateSpuPayload,
-  extractSpuArray,
   extractUpdatedSpu,
   mapSpuToProduct,
 } from '@/services/ProductService';
+import { syncAllSpuProducts } from '@/lib/sync/spuSync';
 import {
   apiGetCategoryAllList,
   extractCategoryArray,
@@ -49,7 +43,8 @@ export default function EditProductPage() {
   );
   const categories = useAppSelector((s) => s.categories.items);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isLoadingProduct, setIsLoadingProduct] = useState(false);
+  const [hasLoadedRemote, setHasLoadedRemote] = useState(false);
+  const isLoadingProduct = !product && !hasLoadedRemote;
 
   // Fetch categories if not yet in store
   useEffect(() => {
@@ -71,44 +66,19 @@ export default function EditProductPage() {
 
   // Fetch products if user opened URL directly or refreshed
   useEffect(() => {
-    if (product) return;
+    if (product || hasLoadedRemote) return;
     let cancelled = false;
-    setIsLoadingProduct(true);
 
-    Promise.allSettled([apiGetPublishedSpuList(), apiGetDraftedSpuList()])
-      .then(([publishedRes, draftedRes]) => {
-        if (cancelled) return;
-        if (publishedRes.status === 'fulfilled') {
-          const rawPublished = extractSpuArray(publishedRes.value.data);
-          if (Array.isArray(rawPublished)) {
-            dispatch(
-              setPublishedProducts(
-                rawPublished.map((item, idx) => mapSpuToProduct(item, idx, 'active'))
-              )
-            );
-          }
-        }
-        if (draftedRes.status === 'fulfilled') {
-          const rawDrafted = extractSpuArray(draftedRes.value.data);
-          if (Array.isArray(rawDrafted)) {
-            dispatch(
-              setDraftedProducts(
-                rawDrafted.map((item, idx) => mapSpuToProduct(item, idx, 'draft'))
-              )
-            );
-          }
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setIsLoadingProduct(false);
-        }
-      });
+    void syncAllSpuProducts(dispatch, () => cancelled).finally(() => {
+      if (!cancelled) {
+        setHasLoadedRemote(true);
+      }
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [product, dispatch]);
+  }, [product, hasLoadedRemote, dispatch]);
 
   const handleSaveProduct = async (productData: Partial<Product>) => {
     if (!product) return;
@@ -151,30 +121,7 @@ export default function EditProductPage() {
       );
 
       // Re-fetch in background to keep store fully consistent with backend
-      void Promise.allSettled([apiGetPublishedSpuList(), apiGetDraftedSpuList()]).then(
-        ([publishedRes, draftedRes]) => {
-          if (publishedRes.status === 'fulfilled') {
-            const rawPublished = extractSpuArray(publishedRes.value.data);
-            if (Array.isArray(rawPublished)) {
-              dispatch(
-                setPublishedProducts(
-                  rawPublished.map((item, idx) => mapSpuToProduct(item, idx, 'active'))
-                )
-              );
-            }
-          }
-          if (draftedRes.status === 'fulfilled') {
-            const rawDrafted = extractSpuArray(draftedRes.value.data);
-            if (Array.isArray(rawDrafted)) {
-              dispatch(
-                setDraftedProducts(
-                  rawDrafted.map((item, idx) => mapSpuToProduct(item, idx, 'draft'))
-                )
-              );
-            }
-          }
-        }
-      );
+      void syncAllSpuProducts(dispatch);
 
       dispatch(setActiveTab('products'));
       router.push('/products');

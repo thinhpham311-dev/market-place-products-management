@@ -5,7 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ProductCategory, Product } from '@/types/product';
 import { buildCategoryTree } from '@/services/CategoryService';
 import { useTranslation } from '@/lib/i18n/useTranslation';
-import { useAppDispatch, useAppSelector } from '@/store/hooks';
+import { useAppSelector } from '@/store/hooks';
+import { extractIdString } from '@/lib/utils/extract';
 import { Icons } from '@/components/ui/Icons';
 import { Button } from '@/components/ui/Button';
 import { CategoryCard } from './categories/CategoryCard';
@@ -34,7 +35,6 @@ export const CategoryManager: React.FC<CategoryManagerProps> = ({
 }) => {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const dispatch = useAppDispatch();
   const { t } = useTranslation();
   const user = useAppSelector((s) => s.auth.user);
   const canManage = canManageCategoryAndBrand(user);
@@ -104,12 +104,8 @@ export const CategoryManager: React.FC<CategoryManagerProps> = ({
         if (p.categoryId && keys.has(String(p.categoryId))) return true;
         if (Array.isArray(p.product_category)) {
           return p.product_category.some((cid) => {
-            if (typeof cid === 'object' && cid !== null) {
-              const objId = (cid as any).id || (cid as any)._id;
-              return objId ? keys.has(String(objId)) : false;
-            }
-            const s = String(cid).trim();
-            return s && s !== '[object Object]' && keys.has(s);
+            const objId = extractIdString(cid);
+            return objId ? keys.has(objId) : false;
           });
         }
         return false;

@@ -1,9 +1,8 @@
 import axios from "axios";
 import ApiService from "./ApiService";
+import { getApiKeyHeaders } from "./BaseService";
 import { IUser } from "@/interfaces/user";
 import {
-  NEXT_PUBLIC_API_KEY,
-  REQUEST_HEADER_API_KEY,
   REQUEST_HEADER_CLIENT_ID,
   REQUEST_HEADER_REFRESH_TOKEN,
 } from "@/constants/api/api.constant";
@@ -18,10 +17,7 @@ export async function apiGetShopProfile() {
   return ApiService.fetchData({
     url: "/shop/profile",
     method: "get",
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    headers: getApiKeyHeaders(),
   });
 }
 
@@ -30,10 +26,7 @@ export async function apiSignIn(data: IUser) {
     url: "/shop/signin",
     method: "post",
     data,
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    headers: getApiKeyHeaders(),
   });
 }
 
@@ -44,8 +37,7 @@ export async function apiRefreshToken(data?: {
 }) {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    [REQUEST_HEADER_API_KEY]:
-      process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
+    ...getApiKeyHeaders(),
   };
 
   if (data?.accessToken) {
@@ -74,14 +66,11 @@ export async function apiSignUp(
     phoneNumber?: string;
     address?: string;
     roles?: string[];
-  }
+  },
 ) {
-  const apiKey =
-    process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY;
-
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    ...(apiKey ? { [REQUEST_HEADER_API_KEY]: apiKey } : {}),
+    ...getApiKeyHeaders(),
   };
 
   try {
@@ -90,7 +79,8 @@ export async function apiSignUp(
       withCredentials: true,
     });
   } catch (err: unknown) {
-    const status = (err as { response?: { status?: number } })?.response?.status;
+    const status = (err as { response?: { status?: number } })?.response
+      ?.status;
     if (status === 404) {
       return await axios.post("/api/shop/signup", data, {
         headers,
@@ -106,10 +96,7 @@ export async function apiSignOut(data?: IUser) {
     url: "/shop/signout",
     method: "post",
     data: data || {},
-    headers: {
-      [REQUEST_HEADER_API_KEY]:
-        process.env.NEXT_PUBLIC_API_KEY || NEXT_PUBLIC_API_KEY,
-    },
+    headers: getApiKeyHeaders(),
   });
 }
 

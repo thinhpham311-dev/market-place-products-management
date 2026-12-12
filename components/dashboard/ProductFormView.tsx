@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   Product,
   ProductCategory,
-  ProductVariant,
   ProductStatus,
+  ProductVariant,
   SpuProductAttributes,
   SpuSkuItem,
   SpuVariationGroup,
@@ -15,7 +15,7 @@ import {
   EXAMPLE_CREATE_SPU_PAYLOAD,
   buildCreateSpuPayload,
 } from '@/services/ProductService';
-import { safeExtractString } from '@/services/CategoryService';
+import { extractIdString, safeExtractString } from '@/lib/utils/extract';
 import { Button } from '@/components/ui/Button';
 import { Icons } from '@/components/ui/Icons';
 import { BasicInfoTab } from './product-form/BasicInfoTab';
@@ -36,7 +36,37 @@ interface ProductFormViewProps {
   isSubmitting?: boolean;
 }
 
-export const ProductFormView: React.FC<ProductFormViewProps> = ({
+function cleanCategoryListItems(rawList: unknown): string[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .map((item) => extractIdString(item) || safeExtractString(item, ''))
+    .filter((s): s is string => Boolean(s && s !== '[object Object]'));
+}
+
+function generateDefaultSku(): string {
+  return `SPU-${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
+function generateDefaultBarcode(): string {
+  return `893${Math.floor(1000000000 + Math.random() * 9000000000)}`;
+}
+
+function getDefaultCategoryId(categories: ProductCategory[]): string {
+  const firstActive = categories.find((c) => c.category_active === true) || categories[0];
+  return safeExtractString(firstActive?.id, '');
+}
+
+const DEFAULT_SAMPLE_IMAGE =
+  'https://res.cloudinary.com/dgincjt1i/image/upload/v1751873400/Image-not-found_qxnjwm.png';
+
+const DEFAULT_PLACEHOLDER_THUMB =
+  'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=600&q=80';
+
+export const ProductFormView: React.FC<ProductFormViewProps> = (props) => {
+  return <ProductFormInner key={props.initialData?.id ?? 'new'} {...props} />;
+};
+
+const ProductFormInner: React.FC<ProductFormViewProps> = ({
   onCancel,
   onSave,
   initialData,
@@ -67,80 +97,150 @@ export const ProductFormView: React.FC<ProductFormViewProps> = ({
     [categories]
   );
 
-  // Form states
-  const [name, setName] = useState('');
-  const [sku, setSku] = useState('');
-  const [barcode, setBarcode] = useState('');
-  const [categoryId, setCategoryId] = useState(
-    activeCategories[0]?.id || ''
+  const initialDefaultCatId = getDefaultCategoryId(categories);
+  const exampleStockTotal = EXAMPLE_CREATE_SPU_PAYLOAD.sku_list.reduce(
+    (sum, item) => sum + item.sku_stock,
+    0
   );
-  const [brand, setBrand] = useState('');
-  const [shortDescription, setShortDescription] = useState('');
-  const [description, setDescription] = useState('');
-  const [tags, setTags] = useState<string[]>([]);
+
+  // Form states initialized directly from initialData or SPU sample defaults
+  const [name, setName] = useState(
+    () => initialData?.name || EXAMPLE_CREATE_SPU_PAYLOAD.product_name
+  );
+  const [sku, setSku] = useState(
+    () => initialData?.sku || generateDefaultSku()
+  );
+  const [barcode, setBarcode] = useState(
+    () => initialData?.barcode || generateDefaultBarcode()
+  );
+  const [categoryId, setCategoryId] = useState(
+    () => initialData?.categoryId || initialDefaultCatId
+  );
+  const [brand, setBrand] = useState(
+    () =>
+      initialData?.product_brand ||
+      initialData?.brand ||
+      EXAMPLE_CREATE_SPU_PAYLOAD.product_brand
+  );
+  const [shortDescription, setShortDescription] = useState(
+    () => initialData?.shortDescription ?? (initialData ? '' : 'New Jeans Notification 2 - SPU Product')
+  );
+  const [description, setDescription] = useState(
+    () => initialData?.description ?? (initialData ? '' : EXAMPLE_CREATE_SPU_PAYLOAD.product_description)
+  );
+  const [tags, setTags] = useState<string[]>(
+    () => initialData?.tags ?? (initialData ? [] : ['Mới', 'SPU'])
+  );
 
   // Media
-  const [thumbnail, setThumbnail] = useState('');
-  const [images, setImages] = useState<string[]>([]);
+  const [thumbnail, setThumbnail] = useState(
+    () => initialData?.thumbnail ?? (initialData ? '' : EXAMPLE_CREATE_SPU_PAYLOAD.product_thumb)
+  );
+  const [images, setImages] = useState<string[]>(
+    () => initialData?.images ?? (initialData ? [] : [DEFAULT_SAMPLE_IMAGE])
+  );
 
   // Pricing
-  const [price, setPrice] = useState<number>(0);
-  const [originalPrice, setOriginalPrice] = useState<number>(0);
-  const [costPrice, setCostPrice] = useState<number>(0);
+  const [price, setPrice] = useState<number>(
+    () => initialData?.price ?? (initialData ? 0 : EXAMPLE_CREATE_SPU_PAYLOAD.product_price)
+  );
+  const [originalPrice, setOriginalPrice] = useState<number>(
+    () => initialData?.originalPrice ?? (initialData ? 0 : 65)
+  );
+  const [costPrice, setCostPrice] = useState<number>(
+    () => initialData?.costPrice ?? (initialData ? 0 : 35)
+  );
 
   // Inventory
-  const [stock, setStock] = useState<number>(0);
-  const [lowStockThreshold, setLowStockThreshold] = useState<number>(10);
-  const [warehouseLocation, setWarehouseLocation] = useState('');
-  const [status, setStatus] = useState<ProductStatus>('active');
+  const [stock, setStock] = useState<number>(
+    () => initialData?.stock ?? (initialData ? 0 : exampleStockTotal)
+  );
+  const [lowStockThreshold, setLowStockThreshold] = useState<number>(
+    () => initialData?.lowStockThreshold ?? 10
+  );
+  const [warehouseLocation, setWarehouseLocation] = useState(
+    () => initialData?.warehouseLocation ?? (initialData ? '' : 'KHO-HN-A01')
+  );
+  const [status, setStatus] = useState<ProductStatus>(
+    () => initialData?.status ?? 'active'
+  );
 
   // Variants & SPU / SKU schema
-  const [hasVariants, setHasVariants] = useState(true);
-  const [variantsList, setVariantsList] = useState<ProductVariant[]>([]);
-  const [productCategoryList, setProductCategoryList] = useState<string[]>(
-    EXAMPLE_CREATE_SPU_PAYLOAD.product_category
+  const [hasVariants, setHasVariants] = useState(
+    () => initialData?.hasVariants ?? true
+  );
+  const [variantsList, setVariantsList] = useState<ProductVariant[]>(
+    () => initialData?.variants ?? []
+  );
+  const [productCategoryList, setProductCategoryList] = useState<string[]>(() =>
+    initialData
+      ? cleanCategoryListItems(
+          initialData.product_category || EXAMPLE_CREATE_SPU_PAYLOAD.product_category
+        )
+      : initialDefaultCatId
+        ? [initialDefaultCatId]
+        : []
   );
   const [productAttributes, setProductAttributes] = useState<SpuProductAttributes>(
-    initialData?.product_attributes || {
-      attribute_id: 200000,
-      attribute_value: [],
-      items: [],
-    }
+    () =>
+      initialData?.product_attributes ||
+      (initialData
+        ? { attribute_id: 200000, attribute_value: [], items: [] }
+        : EXAMPLE_CREATE_SPU_PAYLOAD.product_attributes)
   );
   const [productVariations, setProductVariations] = useState<SpuVariationGroup[]>(
-    EXAMPLE_CREATE_SPU_PAYLOAD.product_variations
+    () => initialData?.product_variations || EXAMPLE_CREATE_SPU_PAYLOAD.product_variations
   );
   const [skuList, setSkuList] = useState<SpuSkuItem[]>(
-    EXAMPLE_CREATE_SPU_PAYLOAD.sku_list
+    () => initialData?.sku_list || EXAMPLE_CREATE_SPU_PAYLOAD.sku_list
   );
   const [showJsonPreview, setShowJsonPreview] = useState(false);
 
   // Channels & SEO
-  const [channels, setChannels] = useState<('shopee' | 'tiktok' | 'lazada' | 'website')[]>(['website', 'shopee']);
-  const [seoTitle, setSeoTitle] = useState('');
-  const [seoDescription, setSeoDescription] = useState('');
+  const [channels, setChannels] = useState<('shopee' | 'tiktok' | 'lazada' | 'website')[]>(
+    () => initialData?.channels ?? (initialData ? ['website'] : ['website', 'shopee', 'tiktok'])
+  );
+  const [seoTitle, setSeoTitle] = useState(
+    () =>
+      initialData
+        ? initialData.seoTitle || initialData.name || ''
+        : EXAMPLE_CREATE_SPU_PAYLOAD.product_name
+  );
+  const [seoDescription, setSeoDescription] = useState(
+    () =>
+      initialData
+        ? initialData.seoDescription || initialData.shortDescription || ''
+        : 'New Jeans Notification 2'
+  );
+
+  // Derive active category fallback when categories finish loading asynchronously
+  const effectiveCategoryId = useMemo(() => {
+    if (initialData) return categoryId || categories[0]?.id || '';
+    if (activeCategories.length > 0) {
+      const existsInActive = activeCategories.some((c) => c.id === categoryId);
+      if (!categoryId || !existsInActive) {
+        return activeCategories[0].id;
+      }
+    }
+    return categoryId;
+  }, [initialData, activeCategories, categories, categoryId]);
 
   const applyExampleSpuData = useCallback(() => {
     setName(EXAMPLE_CREATE_SPU_PAYLOAD.product_name);
-    setSku(`SPU-${Math.floor(1000 + Math.random() * 9000)}`);
-    setBarcode(`893${Math.floor(1000000000 + Math.random() * 9000000000)}`);
-    const firstActive = categories.find((c) => c.category_active === true) || categories[0];
-    const defaultCatId = safeExtractString(firstActive?.id, '');
+    setSku(generateDefaultSku());
+    setBarcode(generateDefaultBarcode());
+    const defaultCatId = getDefaultCategoryId(categories);
     setCategoryId(defaultCatId);
     setBrand(EXAMPLE_CREATE_SPU_PAYLOAD.product_brand);
     setShortDescription('New Jeans Notification 2 - SPU Product');
     setDescription(EXAMPLE_CREATE_SPU_PAYLOAD.product_description);
     setTags(['Mới', 'SPU']);
     setThumbnail(EXAMPLE_CREATE_SPU_PAYLOAD.product_thumb);
-    setImages([
-      'https://res.cloudinary.com/dgincjt1i/image/upload/v1751873400/Image-not-found_qxnjwm.png',
-    ]);
+    setImages([DEFAULT_SAMPLE_IMAGE]);
     setPrice(EXAMPLE_CREATE_SPU_PAYLOAD.product_price);
     setOriginalPrice(65);
     setCostPrice(35);
-    setStock(
-      EXAMPLE_CREATE_SPU_PAYLOAD.sku_list.reduce((sum, item) => sum + item.sku_stock, 0)
-    );
+    setStock(exampleStockTotal);
     setLowStockThreshold(10);
     setWarehouseLocation('KHO-HN-A01');
     setStatus('active');
@@ -152,88 +252,7 @@ export const ProductFormView: React.FC<ProductFormViewProps> = ({
     setChannels(['website', 'shopee', 'tiktok']);
     setSeoTitle(EXAMPLE_CREATE_SPU_PAYLOAD.product_name);
     setSeoDescription('New Jeans Notification 2');
-  }, [categories]);
-
-  // Auto-select first active category when activeCategories finishes loading
-  useEffect(() => {
-    if (!initialData && activeCategories.length > 0) {
-      const existsInActive = activeCategories.some((c) => c.id === categoryId);
-      if (!categoryId || !existsInActive) {
-        setCategoryId(activeCategories[0].id);
-      }
-    }
-  }, [initialData, activeCategories, categoryId]);
-
-  // Hydrate initial data when editing
-  useEffect(() => {
-    if (initialData) {
-      setName(initialData.name || '');
-      setSku(initialData.sku || '');
-      setBarcode(initialData.barcode || '');
-      setCategoryId(initialData.categoryId || categories[0]?.id || '');
-      setBrand(initialData.product_brand || initialData.brand || '');
-      setShortDescription(initialData.shortDescription || '');
-      setDescription(initialData.description || '');
-      setTags(initialData.tags || []);
-      setThumbnail(initialData.thumbnail || '');
-      setImages(initialData.images || []);
-      setPrice(initialData.price || 0);
-      setOriginalPrice(initialData.originalPrice || 0);
-      setCostPrice(initialData.costPrice || 0);
-      setStock(initialData.stock || 0);
-      setLowStockThreshold(initialData.lowStockThreshold || 10);
-      setWarehouseLocation(initialData.warehouseLocation || '');
-      setStatus(initialData.status || 'active');
-      setHasVariants(initialData.hasVariants ?? true);
-      setVariantsList(initialData.variants || []);
-      const rawProductCategory =
-        initialData.product_category || EXAMPLE_CREATE_SPU_PAYLOAD.product_category;
-      const cleanProductCategory = Array.isArray(rawProductCategory)
-        ? rawProductCategory
-            .map((item) => {
-              if (typeof item === 'object' && item !== null) {
-                return (item as any).id || (item as any)._id || (item as any).name || '';
-              }
-              const s = String(item).trim();
-              return s === '[object Object]' ? '' : s;
-            })
-            .filter((s): s is string => Boolean(s && s !== '[object Object]'))
-        : [];
-      setProductCategoryList(cleanProductCategory);
-      setProductAttributes(
-        initialData.product_attributes || {
-          attribute_id: 200000,
-          attribute_value: [],
-          items: [],
-        }
-      );
-      setProductVariations(
-        initialData.product_variations || EXAMPLE_CREATE_SPU_PAYLOAD.product_variations
-      );
-      setSkuList(initialData.sku_list || EXAMPLE_CREATE_SPU_PAYLOAD.sku_list);
-      setChannels(initialData.channels || ['website']);
-      setSeoTitle(initialData.seoTitle || initialData.name || '');
-      setSeoDescription(initialData.seoDescription || initialData.shortDescription || '');
-    } else {
-      applyExampleSpuData();
-    }
-  }, [initialData, categories, applyExampleSpuData]);
-
-  useEffect(() => {
-    if (!searchParams.get('tab')) {
-      setActiveTab('basic');
-    }
-  }, [searchParams, setActiveTab]);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    void handleProcessSave();
-  };
-
-  const handleSubmitDraft = (e: React.FormEvent) => {
-    e.preventDefault();
-    void handleProcessSave('draft');
-  };
+  }, [categories, exampleStockTotal]);
 
   const handleProcessSave = async (targetStatus?: ProductStatus) => {
     if (isBusy) return;
@@ -244,24 +263,15 @@ export const ProductFormView: React.FC<ProductFormViewProps> = ({
     }
 
     setFormError(null);
-    const selectedCategory = categories.find((c) => c.id === categoryId);
+    const selectedCategory = categories.find((c) => c.id === effectiveCategoryId);
     const finalStatus = targetStatus || status;
 
     const resolvedName = safeExtractString(name, 'Sản phẩm mới').trim();
     const resolvedCategory = safeExtractString(selectedCategory?.name, 'Khác');
-    const resolvedCategoryId = safeExtractString(categoryId, 'cat-1');
+    const resolvedCategoryId = safeExtractString(effectiveCategoryId, 'cat-1');
     const resolvedBrand = safeExtractString(brand, 'NovaShop');
 
-    const cleanCategoryList = productCategoryList
-      .map((c) => {
-        if (typeof c === 'object' && c !== null) {
-          return (c as any).id || (c as any)._id || (c as any).name || '';
-        }
-        const s = String(c).trim();
-        return s === '[object Object]' ? '' : s;
-      })
-      .filter((s): s is string => Boolean(s && s !== '[object Object]'));
-
+    const cleanCategoryList = cleanCategoryListItems(productCategoryList);
     const finalCategoryList =
       cleanCategoryList.length > 0
         ? cleanCategoryList
@@ -280,7 +290,7 @@ export const ProductFormView: React.FC<ProductFormViewProps> = ({
       shortDescription: safeExtractString(shortDescription, ''),
       description: safeExtractString(description, ''),
       tags,
-      thumbnail: thumbnail || 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=600&q=80',
+      thumbnail: thumbnail || DEFAULT_PLACEHOLDER_THUMB,
       images: images.length > 0 ? images : [thumbnail],
       price: Number(price),
       originalPrice: Number(originalPrice) || undefined,
@@ -323,6 +333,16 @@ export const ProductFormView: React.FC<ProductFormViewProps> = ({
     }
   };
 
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void handleProcessSave();
+  };
+
+  const handleSubmitDraft = (e: React.FormEvent) => {
+    e.preventDefault();
+    void handleProcessSave('draft');
+  };
+
   const liveSpuPayload = useMemo(
     () =>
       buildCreateSpuPayload({
@@ -332,7 +352,7 @@ export const ProductFormView: React.FC<ProductFormViewProps> = ({
         shortDescription,
         price,
         brand,
-        categoryId,
+        categoryId: effectiveCategoryId,
         product_brand: brand,
         product_category: productCategoryList.filter(
           (c) => Boolean(c && typeof c === 'string' && c !== '[object Object]')
@@ -349,7 +369,7 @@ export const ProductFormView: React.FC<ProductFormViewProps> = ({
       shortDescription,
       price,
       brand,
-      categoryId,
+      effectiveCategoryId,
       productCategoryList,
       productAttributes,
       productVariations,
@@ -486,7 +506,7 @@ export const ProductFormView: React.FC<ProductFormViewProps> = ({
               setSku={setSku}
               barcode={barcode}
               setBarcode={setBarcode}
-              categoryId={categoryId}
+              categoryId={effectiveCategoryId}
               setCategoryId={setCategoryId}
               categories={activeCategories}
               brand={brand}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { IShop } from '@/types/scope';
 import { Icons } from '@/components/ui/Icons';
 import { Button } from '@/components/ui/Button';
@@ -19,33 +19,34 @@ export const WarehouseModal: React.FC<WarehouseModalProps> = ({
   onClose,
   onSave,
 }) => {
-  const [form, setForm] = useState<WarehouseFormData>({
-    shopId: '',
-    name: '',
-    code: '',
-    address: '',
-    managerName: '',
-    phone: '',
-    capacity: 15000,
-  });
-
-  useEffect(() => {
-    if (!isOpen || !targetShop) return;
-
-    setForm({
-      shopId: targetShop.id,
-      name: `Kho ${targetShop.code} - `,
-      code: `WH-${targetShop.code.replace('SHOP-', '')}${
-        targetShop.warehouseIds.length + 1
-      }`,
-      address: targetShop.address,
-      managerName: `Thủ kho ${targetShop.name}`,
-      phone: targetShop.phone,
-      capacity: 15000,
-    });
-  }, [isOpen, targetShop]);
-
   if (!isOpen || !targetShop) return null;
+
+  return (
+    <WarehouseModalInner
+      key={`${targetShop.id}-${targetShop.warehouseIds.length}`}
+      targetShop={targetShop}
+      onClose={onClose}
+      onSave={onSave}
+    />
+  );
+};
+
+const WarehouseModalInner: React.FC<{
+  targetShop: IShop;
+  onClose: () => void;
+  onSave: (formData: WarehouseFormData) => void;
+}> = ({ targetShop, onClose, onSave }) => {
+  const [form, setForm] = useState<WarehouseFormData>(() => ({
+    shopId: targetShop.id,
+    name: `Kho ${targetShop.code} - `,
+    code: `WH-${targetShop.code.replace('SHOP-', '')}${
+      targetShop.warehouseIds.length + 1
+    }`,
+    address: targetShop.address,
+    managerName: `Thủ kho ${targetShop.name}`,
+    phone: targetShop.phone,
+    capacity: 15000,
+  }));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

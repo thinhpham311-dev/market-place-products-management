@@ -12,7 +12,9 @@ import {
   generateCartesianSkuList,
 } from '@/services/ProductService';
 import { useTranslation } from '@/lib/i18n/useTranslation';
+import { safeExtractString, slugify } from '@/lib/utils/extract';
 import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Checkbox';
 import { Icons } from '@/components/ui/Icons';
 
 interface VariantsTabProps {
@@ -31,21 +33,11 @@ interface VariantsTabProps {
 }
 
 function safeStr(val: unknown, fallback = ''): string {
-  if (val === null || val === undefined) return fallback;
-  if (typeof val === 'object') {
-    const obj = val as Record<string, any>;
-    return String(obj.label || obj.name || obj.value || obj.vi || fallback);
-  }
-  const s = String(val).trim();
-  return s === '[object Object]' ? fallback : s;
+  return safeExtractString(val, fallback);
 }
 
 function slugifyOptionValue(label: string): string {
-  return safeStr(label)
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '');
+  return slugify(safeStr(label));
 }
 
 export const VariantsTab: React.FC<VariantsTabProps> = ({
@@ -253,11 +245,11 @@ export const VariantsTab: React.FC<VariantsTabProps> = ({
           >
             Nạp mẫu (color / size / material)
           </Button>
-          <input
-            type="checkbox"
+          <Checkbox
+            size="lg"
             checked={hasVariants}
             onChange={(e) => setHasVariants(e.target.checked)}
-            className="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+            aria-label={t('variants.has_variants_title')}
           />
         </div>
       </div>

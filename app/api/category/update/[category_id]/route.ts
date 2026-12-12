@@ -1,121 +1,36 @@
 import axios from "axios";
 import { NextResponse } from "next/server";
-import { handleAxiosError } from "@/lib/http/handleAxiosError";
-import { parseAuthCookies } from "@/lib/auth/authCookies";
 import {
-  NEXT_PUBLIC_API_KEY,
-  REQUEST_HEADER_API_KEY,
-  REQUEST_HEADER_AUTH_KEY,
-  REQUEST_HEADER_CLIENT_ID,
-} from "@/constants/api/api.constant";
-
-const API_NEXT =
-  process.env.NEXT_PUBLIC_API_URL ||
-  process.env.NEXT_PUBLIC_BASE_URL ||
-  process.env.API_URL ||
-  "http://localhost:3055";
-
-function extractUserIdFromJwt(token: string): string {
-  const parts = token.split(".");
-  if (parts.length !== 3) return "";
-  try {
-    const payloadStr = Buffer.from(parts[1], "base64url").toString("utf8");
-    const parsed = JSON.parse(payloadStr) as Record<string, unknown>;
-    const uid = parsed.userId || parsed._id || parsed.id || parsed.sub;
-    return typeof uid === "string" ? uid : "";
-  } catch {
-    return "";
-  }
-}
-
-function buildUpstreamHeaders(req: Request): Record<string, string> {
-  const apiKey =
-    process.env.NEXT_PUBLIC_API_KEY ||
-    req.headers.get(REQUEST_HEADER_API_KEY) ||
-    NEXT_PUBLIC_API_KEY;
-
-  const cookies = parseAuthCookies(req);
-  const rawAuthorization =
-    req.headers.get("authorization") ||
-    req.headers.get(REQUEST_HEADER_AUTH_KEY) ||
-    cookies.accessToken ||
-    "";
-  const cleanAuthorization = rawAuthorization
-    .replace(/^Bearer\s+/i, "")
-    .split(",")[0]
-    .trim();
-
-  const headerClientId =
-    req.headers.get(REQUEST_HEADER_CLIENT_ID) || cookies.clientId || "";
-  const jwtClientId = cleanAuthorization
-    ? extractUserIdFromJwt(cleanAuthorization)
-    : "";
-  const clientId = jwtClientId || headerClientId;
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    [REQUEST_HEADER_API_KEY]: apiKey,
-  };
-
-  if (cleanAuthorization) {
-    headers["authorization"] = cleanAuthorization;
-  }
-
-  if (clientId) {
-    headers[REQUEST_HEADER_CLIENT_ID] = clientId;
-  }
-
-  return headers;
-}
+  buildUpstreamHeaders,
+  createMisconfiguredResponse,
+  createProxyErrorResponse,
+  getHttpMethodOrder,
+  getUpstreamBaseUrl,
+  safeParseJsonBody,
+} from "@/lib/api/upstreamProxy";
+import { isRecord } from "@/lib/utils/extract";
 
 type RouteParamsContext = {
   params: Promise<{ category_id: string }>;
 };
 
 export async function GET(
-  req: Request,
+  _req: Request,
   context: RouteParamsContext,
 ): Promise<Response> {
   const { category_id } = await context.params;
-  const headers = buildUpstreamHeaders(req);
-
   return NextResponse.json({
     endpoint: `/api/category/update/${category_id}`,
     methods: ["PATCH", "POST", "PUT"],
-    upstream: `${API_NEXT}/v1/api/category/update/${category_id}`,
-    headers,
+    upstream: `${getUpstreamBaseUrl()}/v1/api/category/update/${category_id}`,
   });
 }
 
-function extractCategoryDoc(meta: unknown): Record<string, unknown> | null {
-  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
-  const obj = meta as Record<string, unknown>;
-  if (
-    obj.category &&
-    typeof obj.category === "object" &&
-    !Array.isArray(obj.category)
-  ) {
-    return obj.category as Record<string, unknown>;
-  }
-  if (
-    obj._id !== undefined ||
-    obj.category_id !== undefined ||
-    obj.category_name !== undefined ||
-    obj.category_active !== undefined
-  ) {
-    return obj;
-  }
-  return null;
-}
-
 function didCategoryUpdateSucceed(data: unknown): boolean {
-  if (!data || typeof data !== "object") return false;
-  const obj = data as Record<string, unknown>;
-
-  if (obj.status === "error" || obj.status === "fail") return false;
-  if (typeof obj.code === "number" && obj.code >= 400) return false;
-  if (typeof obj.statusCode === "number" && obj.statusCode >= 400) return false;
-
+  if (!isRecord(data)) return false;
+  if (data.status === "error" || data.status === "fail") return false;
+  if (typeof data.code === "number" && data.code >= 400) return false;
+  if (typeof data.statusCode === "number" && data.statusCode >= 400) return false;
   return true;
 }
 
@@ -123,23 +38,21 @@ function normalizeCategoryResponse(
   data: unknown,
   expectedActive?: boolean,
 ): Record<string, unknown> {
-  const obj =
-    data && typeof data === "object"
-      ? ({ ...(data as Record<string, unknown>) } as Record<string, unknown>)
-      : { status: 200, message: "Update category success", metadata: data };
+  const obj: Record<string, unknown> = isRecord(data)
+    ? { ...data }
+    : { status: 200, message: "Update category success", metadata: data };
 
-  if (expectedActive !== undefined) {
-    if (obj.metadata && typeof obj.metadata === "object") {
-      const meta = obj.metadata as Record<string, unknown>;
-      if (meta.category && typeof meta.category === "object") {
-        meta.category = {
-          ...(meta.category as Record<string, unknown>),
-          category_active: expectedActive,
-        };
-      } else {
-        meta.category_active = expectedActive;
-      }
+  if (expectedActive !== undefined && isRecord(obj.metadata)) {
+    const meta: Record<string, unknown> = { ...obj.metadata };
+    if (isRecord(meta.category)) {
+      meta.category = {
+        ...meta.category,
+        category_active: expectedActive,
+      };
+    } else {
+      meta.category_active = expectedActive;
     }
+    obj.metadata = meta;
   }
 
   return obj;
@@ -150,24 +63,13 @@ async function handleUpdateCategory(
   context: RouteParamsContext,
 ): Promise<Response> {
   try {
-    if (!API_NEXT) {
-      return NextResponse.json(
-        { message: "Server misconfiguration: NEXT_PUBLIC_API_URL not set" },
-        { status: 500 },
-      );
-    }
+    const upstreamBase = getUpstreamBaseUrl();
+    if (!upstreamBase) return createMisconfiguredResponse();
 
     const { category_id } = await context.params;
-    let body: Record<string, unknown> = {};
-    try {
-      body = await req.json();
-    } catch {
-      body = {};
-    }
-
+    const body = await safeParseJsonBody(req);
     const headers = buildUpstreamHeaders(req);
 
-    // Strip internal helper keys so upstream receives clean update fields
     const {
       fallback_id: fallbackIdFromBody,
       _id: bodyMongoId,
@@ -187,24 +89,18 @@ async function handleUpdateCategory(
         : undefined;
 
     const rawParent =
-      restBody.parent_id ??
-      (restBody as Record<string, unknown>).category_parentId ??
-      (restBody as Record<string, unknown>).parentId;
+      restBody.parent_id ?? restBody.category_parentId ?? restBody.parentId;
 
-    const baseCategoryFields: Record<string, unknown> = {
-      ...restBody,
-    };
-
-    delete (baseCategoryFields as Record<string, unknown>).category_parentId;
-    delete (baseCategoryFields as Record<string, unknown>).parentId;
-    delete (baseCategoryFields as Record<string, unknown>).category_parent_id;
-    delete (baseCategoryFields as Record<string, unknown>).parent;
-    delete (baseCategoryFields as Record<string, unknown>).parent_category_id;
+    const baseCategoryFields: Record<string, unknown> = { ...restBody };
+    delete baseCategoryFields.category_parentId;
+    delete baseCategoryFields.parentId;
+    delete baseCategoryFields.category_parent_id;
+    delete baseCategoryFields.parent;
+    delete baseCategoryFields.parent_category_id;
 
     if (rawParent !== undefined) {
       baseCategoryFields.parent_id = rawParent;
     }
-
     if (expectedActive !== undefined) {
       baseCategoryFields.category_active = expectedActive;
     }
@@ -232,36 +128,31 @@ async function handleUpdateCategory(
       );
     }
 
-    const incomingMethod = req.method.toUpperCase();
-    const methodOrder: Array<"patch" | "post" | "put"> =
-      incomingMethod === "POST"
-        ? ["post", "patch", "put"]
-        : incomingMethod === "PUT"
-          ? ["put", "patch", "post"]
-          : ["patch", "post", "put"];
-
+    const methodOrder = getHttpMethodOrder(req.method, ["patch", "post", "put"]);
     let firstStructuredError: unknown = null;
     let lastError: unknown = null;
-    let bestPartialResponse: unknown = null;
 
     for (const targetId of candidateIds) {
       const parsedTargetId: string | number = /^\d+$/.test(targetId)
         ? Number(targetId)
         : targetId;
 
-      const payloadWithIds: Record<string, unknown> = {
-        ...baseCategoryFields,
-        category_id: bodyCategoryId ?? parsedTargetId,
-        id: targetId,
-        _id: targetId,
-        ...(expectedActive !== undefined
+      const activeFlags =
+        expectedActive !== undefined
           ? {
               category_active: expectedActive,
               isActive: expectedActive,
               is_active: expectedActive,
               active: expectedActive,
             }
-          : {}),
+          : {};
+
+      const payloadWithIds: Record<string, unknown> = {
+        ...baseCategoryFields,
+        category_id: bodyCategoryId ?? parsedTargetId,
+        id: targetId,
+        _id: targetId,
+        ...activeFlags,
       };
 
       const payloadVariants: Array<Record<string, unknown>> = [
@@ -272,11 +163,12 @@ async function handleUpdateCategory(
           : []),
       ];
 
+      const encodedId = encodeURIComponent(targetId);
       const targetUrls = [
-        `${API_NEXT}/v1/api/category/update/${encodeURIComponent(targetId)}`,
-        `${API_NEXT}/v1/api/category/status/${encodeURIComponent(targetId)}`,
-        `${API_NEXT}/v1/api/category/active/${encodeURIComponent(targetId)}`,
-        `${API_NEXT}/v1/api/category/${encodeURIComponent(targetId)}`,
+        `${upstreamBase}/v1/api/category/update/${encodedId}`,
+        `${upstreamBase}/v1/api/category/status/${encodedId}`,
+        `${upstreamBase}/v1/api/category/active/${encodedId}`,
+        `${upstreamBase}/v1/api/category/${encodedId}`,
       ];
 
       for (const upstreamUrl of targetUrls) {
@@ -299,22 +191,15 @@ async function handleUpdateCategory(
               }
             } catch (err: unknown) {
               lastError = err;
-              const resp = (
-                err as {
-                  response?: { status?: number; data?: unknown };
-                }
-              )?.response;
-              const status = resp?.status;
+              const resp =
+                isRecord(err) && isRecord(err.response) ? err.response : null;
+              const status =
+                typeof resp?.status === "number" ? resp.status : undefined;
 
-              if (
-                resp?.data &&
-                typeof resp.data === "object" &&
-                !firstStructuredError
-              ) {
+              if (resp?.data && isRecord(resp.data) && !firstStructuredError) {
                 firstStructuredError = err;
               }
 
-              // If route/method is not found or not allowed (404/405), move to next method/url
               if (status === 404 || status === 405) {
                 isNotFoundOrNotAllowed = true;
                 break;
@@ -329,7 +214,6 @@ async function handleUpdateCategory(
       }
     }
 
-    // Also try body-based category update endpoints without :category_id in URL path
     const primaryTargetId = candidateIds[0];
     const parsedPrimaryId: string | number = /^\d+$/.test(primaryTargetId)
       ? Number(primaryTargetId)
@@ -350,9 +234,9 @@ async function handleUpdateCategory(
     };
 
     const bodyBasedUrls = [
-      `${API_NEXT}/v1/api/category/update`,
-      `${API_NEXT}/v1/api/category/status`,
-      `${API_NEXT}/v1/api/category/active`,
+      `${upstreamBase}/v1/api/category/update`,
+      `${upstreamBase}/v1/api/category/status`,
+      `${upstreamBase}/v1/api/category/active`,
     ];
 
     for (const upstreamUrl of bodyBasedUrls) {
@@ -382,34 +266,10 @@ async function handleUpdateCategory(
       new Error("Không thể cập nhật trạng thái category_active trong database")
     );
   } catch (error: unknown) {
-    const normalized = handleAxiosError(error);
-    return NextResponse.json(
-      {
-        message: normalized.message,
-        errors: normalized.errors,
-      },
-      { status: normalized.status },
-    );
+    return createProxyErrorResponse(error);
   }
 }
 
-export async function PATCH(
-  req: Request,
-  context: RouteParamsContext,
-): Promise<Response> {
-  return handleUpdateCategory(req, context);
-}
-
-export async function POST(
-  req: Request,
-  context: RouteParamsContext,
-): Promise<Response> {
-  return handleUpdateCategory(req, context);
-}
-
-export async function PUT(
-  req: Request,
-  context: RouteParamsContext,
-): Promise<Response> {
-  return handleUpdateCategory(req, context);
-}
+export const PATCH = handleUpdateCategory;
+export const POST = handleUpdateCategory;
+export const PUT = handleUpdateCategory;

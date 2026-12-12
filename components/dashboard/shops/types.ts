@@ -1,5 +1,3 @@
-import { IShop, IWarehouse } from '@/types/scope';
-
 export interface ShopFormData {
   id?: string;
   name: string;
