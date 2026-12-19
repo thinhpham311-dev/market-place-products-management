@@ -7,6 +7,7 @@ import {
   formatFileBytes,
 } from '@/services/CloudinaryService';
 import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Checkbox';
 import { Icons } from '@/components/ui/Icons';
 import {
   formatMediaDateLabel,
@@ -38,9 +39,16 @@ interface MediaAssetViewsProps {
   isLoadingMore: boolean;
   hasMorePages: boolean;
   copiedId: string | null;
+  selectedIds: string[];
+  deletingIds: Record<string, boolean>;
   onSelectFolder: (path: string) => void;
   onPreviewAsset: (asset: CloudinaryImageAsset) => void;
   onCopyUrl: (asset: CloudinaryImageAsset) => void;
+  onDeleteAsset: (asset: CloudinaryImageAsset) => void;
+  onToggleSelectAsset: (publicId: string) => void;
+  onToggleSelectAllVisible: () => void;
+  onClearSelection: () => void;
+  onBulkDeleteSelected: () => void;
   onTriggerUpload: () => void;
   onLoadMore: () => void;
 }
@@ -67,12 +75,25 @@ export const MediaAssetViews: React.FC<MediaAssetViewsProps> = ({
   isLoadingMore,
   hasMorePages,
   copiedId,
+  selectedIds,
+  deletingIds,
   onSelectFolder,
   onPreviewAsset,
   onCopyUrl,
+  onDeleteAsset,
+  onToggleSelectAsset,
+  onToggleSelectAllVisible,
+  onClearSelection,
+  onBulkDeleteSelected,
   onTriggerUpload,
   onLoadMore,
 }) => {
+  const allVisibleSelected =
+    visibleResources.length > 0 &&
+    visibleResources.every((item) => selectedIds.includes(item.publicId));
+  const someVisibleSelected =
+    visibleResources.some((item) => selectedIds.includes(item.publicId)) &&
+    !allVisibleSelected;
   return (
     <section className="lg:col-span-9 space-y-4">
       {/* Breadcrumbs, Source Tabs & Controls Card */}
@@ -264,25 +285,64 @@ export const MediaAssetViews: React.FC<MediaAssetViewsProps> = ({
 
       {/* Files Section */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Tệp hình ảnh ({visibleResources.length})
-          </h2>
-          {selectedFolder && selectedFolder !== MEDIA_ROOT_SENTINEL && (
-            <button
-              type="button"
-              onClick={() => {
-                const parent = selectedFolder.includes('/')
-                  ? selectedFolder.slice(0, selectedFolder.lastIndexOf('/'))
-                  : '';
-                onSelectFolder(parent);
-              }}
-              className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-            >
-              <Icons.ChevronLeft size={14} />
-              Quay lại thư mục cha
-            </button>
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-3">
+            {visibleResources.length > 0 && !isLoading && (
+              <Checkbox
+                size="sm"
+                checked={allVisibleSelected}
+                indeterminate={someVisibleSelected}
+                onChange={onToggleSelectAllVisible}
+                aria-label="Chọn tất cả hình ảnh đang hiển thị"
+              />
+            )}
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Tệp hình ảnh ({visibleResources.length})
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {selectedIds.length > 0 && (
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60">
+                <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                  Đã chọn {selectedIds.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={onClearSelection}
+                  className="text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  Bỏ chọn
+                </button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={onBulkDeleteSelected}
+                  leftIcon={<Icons.Trash2 size={12} />}
+                >
+                  Xóa ({selectedIds.length})
+                </Button>
+              </div>
+            )}
+
+            {selectedFolder && selectedFolder !== MEDIA_ROOT_SENTINEL && (
+              <button
+                type="button"
+                onClick={() => {
+                  const parent = selectedFolder.includes('/')
+                    ? selectedFolder.slice(0, selectedFolder.lastIndexOf('/'))
+                    : '';
+                  onSelectFolder(parent);
+                }}
+                className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+              >
+                <Icons.ChevronLeft size={14} />
+                Quay lại thư mục cha
+              </button>
+            )}
+          </div>
         </div>
 
         {isLoading ? (
@@ -403,10 +463,16 @@ export const MediaAssetViews: React.FC<MediaAssetViewsProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
             {visibleResources.map((asset) => {
               const isCopied = copiedId === asset.publicId;
+              const isSelected = selectedIds.includes(asset.publicId);
+              const isDeleting = Boolean(deletingIds[asset.publicId]);
               return (
                 <div
                   key={asset.publicId}
-                  className="group rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 shadow-xs hover:shadow-md transition-all overflow-hidden flex flex-col"
+                  className={`group rounded-2xl bg-white dark:bg-slate-900 border shadow-xs hover:shadow-md transition-all overflow-hidden flex flex-col ${
+                    isSelected
+                      ? 'border-indigo-500 ring-2 ring-indigo-500/20'
+                      : 'border-slate-200/80 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500'
+                  } ${isDeleting ? 'opacity-60 pointer-events-none' : ''}`}
                 >
                   <div
                     onClick={() => onPreviewAsset(asset)}
@@ -419,9 +485,21 @@ export const MediaAssetViews: React.FC<MediaAssetViewsProps> = ({
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
 
-                    <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-slate-900/75 text-white text-[10px] font-mono font-bold uppercase backdrop-blur-xs">
-                      {asset.format}
-                    </span>
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute top-2 left-2 z-10 flex items-center gap-1.5"
+                    >
+                      <Checkbox
+                        size="sm"
+                        checked={isSelected}
+                        onChange={() => onToggleSelectAsset(asset.publicId)}
+                        aria-label={`Chọn ${asset.fileName}`}
+                        boxClassName="shadow-sm bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs"
+                      />
+                      <span className="px-1.5 py-0.5 rounded-md bg-slate-900/75 text-white text-[10px] font-mono font-bold uppercase backdrop-blur-xs">
+                        {asset.format}
+                      </span>
+                    </div>
 
                     <div
                       onClick={(e) => e.stopPropagation()}
@@ -456,6 +534,19 @@ export const MediaAssetViews: React.FC<MediaAssetViewsProps> = ({
                       >
                         <Icons.ExternalLink size={13} />
                       </a>
+                      <button
+                        type="button"
+                        disabled={isDeleting}
+                        onClick={() => onDeleteAsset(asset)}
+                        className="p-1.5 rounded-lg bg-rose-500/95 hover:bg-rose-600 text-white cursor-pointer shadow-xs disabled:opacity-50"
+                        title="Xóa ảnh khỏi Cloudinary"
+                      >
+                        {isDeleting ? (
+                          <span className="block w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <Icons.Trash2 size={13} />
+                        )}
+                      </button>
                     </div>
                   </div>
 
@@ -493,6 +584,15 @@ export const MediaAssetViews: React.FC<MediaAssetViewsProps> = ({
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400 font-semibold border-b border-slate-200/80 dark:border-slate-800">
                 <tr>
+                  <th className="p-3 w-9">
+                    <Checkbox
+                      size="sm"
+                      checked={allVisibleSelected}
+                      indeterminate={someVisibleSelected}
+                      onChange={onToggleSelectAllVisible}
+                      aria-label="Chọn tất cả"
+                    />
+                  </th>
                   <th className="p-3">Hình ảnh</th>
                   <th className="p-3">Thư mục</th>
                   <th className="p-3">Nguồn API</th>
@@ -506,11 +606,25 @@ export const MediaAssetViews: React.FC<MediaAssetViewsProps> = ({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {visibleResources.map((asset) => {
                   const isCopied = copiedId === asset.publicId;
+                  const isSelected = selectedIds.includes(asset.publicId);
+                  const isDeleting = Boolean(deletingIds[asset.publicId]);
                   return (
                     <tr
                       key={asset.publicId}
-                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                      className={`transition-colors ${
+                        isSelected
+                          ? 'bg-indigo-50/40 dark:bg-indigo-950/20'
+                          : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+                      } ${isDeleting ? 'opacity-50' : ''}`}
                     >
+                      <td className="p-3">
+                        <Checkbox
+                          size="sm"
+                          checked={isSelected}
+                          onChange={() => onToggleSelectAsset(asset.publicId)}
+                          aria-label={`Chọn ${asset.fileName}`}
+                        />
+                      </td>
                       <td className="p-3">
                         <div className="flex items-center gap-3 min-w-[200px]">
                           <img
@@ -607,6 +721,19 @@ export const MediaAssetViews: React.FC<MediaAssetViewsProps> = ({
                           >
                             <Icons.ExternalLink size={14} />
                           </a>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => onDeleteAsset(asset)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-50"
+                            title="Xóa ảnh khỏi Cloudinary"
+                          >
+                            {isDeleting ? (
+                              <span className="block w-3.5 h-3.5 border-2 border-rose-500 border-t-transparent rounded-full animate-spin" />
+                            ) : (
+                              <Icons.Trash2 size={14} />
+                            )}
+                          </button>
                         </div>
                       </td>
                     </tr>

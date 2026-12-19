@@ -330,3 +330,58 @@ export async function apiFetchMoreCloudinaryMedia(options: {
     },
   };
 }
+
+export async function apiDeleteCloudinaryImage(asset: {
+  publicId: string;
+  secureUrl?: string;
+  resourceType?: string;
+}) {
+  const publicId = asset.publicId.trim();
+  const resourceType = asset.resourceType?.trim() || "image";
+  return ApiService.fetchData<Record<string, unknown>>({
+    url: "/upload/image",
+    method: "delete",
+    params: {
+      public_id: publicId,
+      resource_type: resourceType,
+    },
+    data: {
+      public_id: publicId,
+      publicId,
+      resource_type: resourceType,
+      ...(asset.secureUrl ? { url: asset.secureUrl, secure_url: asset.secureUrl } : {}),
+    },
+    headers: getApiKeyHeaders(),
+  });
+}
+
+export interface BatchDeleteCloudinaryResult {
+  deletedIds: string[];
+  errors: Array<{ publicId: string; fileName: string; message: string }>;
+}
+
+export async function apiDeleteCloudinaryImages(
+  assets: Array<Pick<CloudinaryImageAsset, "publicId" | "fileName" | "secureUrl" | "resourceType">>,
+): Promise<BatchDeleteCloudinaryResult> {
+  const deletedIds: string[] = [];
+  const errors: Array<{ publicId: string; fileName: string; message: string }> = [];
+
+  for (const asset of assets) {
+    try {
+      await apiDeleteCloudinaryImage(asset);
+      deletedIds.push(asset.publicId);
+    } catch (err: unknown) {
+      const detail = extractErrorDetails(
+        err,
+        `Không thể xóa tệp "${asset.fileName}".`,
+      );
+      errors.push({
+        publicId: asset.publicId,
+        fileName: asset.fileName,
+        message: detail.message,
+      });
+    }
+  }
+
+  return { deletedIds, errors };
+}

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  apiDeleteCloudinaryImages,
   apiFetchAllCloudinaryMedia,
   apiFetchMoreCloudinaryMedia,
   buildCloudinaryFolderTree,
@@ -68,6 +69,10 @@ export function useCloudinaryMedia() {
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [previewAsset, setPreviewAsset] = useState<CloudinaryImageAsset | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
+  const [pendingDeleteAssets, setPendingDeleteAssets] = useState<CloudinaryImageAsset[]>([]);
+  const [isDeletingConfirm, setIsDeletingConfirm] = useState<boolean>(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -347,6 +352,7 @@ export function useCloudinaryMedia() {
       try {
         const { uploaded, errors } = await apiUploadImages(files, {
           folderName: targetFolder,
+          preferAdminEndpoint: true,
           onProgress: (completed, total) => setUploadProgress({ completed, total }),
         });
 
@@ -377,6 +383,96 @@ export function useCloudinaryMedia() {
     },
     [dispatch, isUploading, selectedFolder, triggerRefresh]
   );
+
+  const toggleSelectAsset = useCallback((publicId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(publicId) ? prev.filter((id) => id !== publicId) : [...prev, publicId]
+    );
+  }, []);
+
+  const toggleSelectAllVisible = useCallback(() => {
+    const visibleIds = visibleResources.map((item) => item.publicId);
+    const allSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+    if (allSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  }, [visibleResources, selectedIds]);
+
+  const clearSelection = useCallback(() => {
+    setSelectedIds([]);
+  }, []);
+
+  const requestDeleteAsset = useCallback((asset: CloudinaryImageAsset) => {
+    setPendingDeleteAssets([asset]);
+  }, []);
+
+  const requestBulkDeleteSelected = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const selectedSet = new Set(selectedIds);
+    const targets = resources.filter((item) => selectedSet.has(item.publicId));
+    if (targets.length > 0) {
+      setPendingDeleteAssets(targets);
+    }
+  }, [resources, selectedIds]);
+
+  const cancelDelete = useCallback(() => {
+    if (!isDeletingConfirm) {
+      setPendingDeleteAssets([]);
+    }
+  }, [isDeletingConfirm]);
+
+  const confirmDeleteAssets = useCallback(async () => {
+    if (pendingDeleteAssets.length === 0 || isDeletingConfirm) return;
+    const targets = pendingDeleteAssets;
+    setIsDeletingConfirm(true);
+    setDeletingIds((prev) => {
+      const next = { ...prev };
+      for (const item of targets) next[item.publicId] = true;
+      return next;
+    });
+
+    try {
+      const { deletedIds, errors } = await apiDeleteCloudinaryImages(targets);
+      if (deletedIds.length > 0) {
+        const deletedSet = new Set(deletedIds);
+        setResources((prev) => prev.filter((item) => !deletedSet.has(item.publicId)));
+        setTotalCount((prev) => Math.max(0, prev - deletedIds.length));
+        setSelectedIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+        setPreviewAsset((curr) => (curr && deletedSet.has(curr.publicId) ? null : curr));
+
+        dispatch(
+          showToast({
+            message:
+              deletedIds.length === 1
+                ? `Đã xóa hình ảnh "${targets.find((t) => t.publicId === deletedIds[0])?.fileName || deletedIds[0]}" khỏi Cloudinary!`
+                : `Đã xóa ${deletedIds.length}/${targets.length} hình ảnh khỏi Cloudinary!`,
+            type: errors.length > 0 ? 'warning' : 'success',
+          })
+        );
+      }
+
+      if (errors.length > 0) {
+        const firstErr = `${errors[0].fileName}: ${errors[0].message}`;
+        dispatch(
+          showErrorToast(
+            errors.length > 1 ? `${firstErr} (+${errors.length - 1} tệp lỗi)` : firstErr
+          )
+        );
+      }
+
+      setPendingDeleteAssets([]);
+    } finally {
+      setIsDeletingConfirm(false);
+      setDeletingIds((prev) => {
+        const next = { ...prev };
+        for (const item of targets) delete next[item.publicId];
+        return next;
+      });
+    }
+  }, [pendingDeleteAssets, isDeletingConfirm, dispatch]);
 
   return {
     cloudName,
@@ -409,6 +505,10 @@ export function useCloudinaryMedia() {
     copiedId,
     previewAsset,
     setPreviewAsset,
+    selectedIds,
+    deletingIds,
+    pendingDeleteAssets,
+    isDeletingConfirm,
     hasMorePages,
     folderTree,
     filteredFolders,
@@ -425,5 +525,12 @@ export function useCloudinaryMedia() {
     toggleExpandFolder,
     handleCopyUrl,
     handleUploadFiles,
+    toggleSelectAsset,
+    toggleSelectAllVisible,
+    clearSelection,
+    requestDeleteAsset,
+    requestBulkDeleteSelected,
+    cancelDelete,
+    confirmDeleteAssets,
   };
 }

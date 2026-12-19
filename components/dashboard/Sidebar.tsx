@@ -101,7 +101,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const navItems = rawNavItems.filter((item) => {
-    if (item.id === 'shops' && !isSuper) {
+    if ((item.id === 'shops' || item.id === 'media') && !isSuper) {
       return false;
     }
     if (item.id === 'categories' && !canManageCategoryBrand) {

@@ -8,6 +8,7 @@ import {
   getUpstreamBaseUrl,
 } from "@/lib/api/upstreamProxy";
 import { REQUEST_HEADER_API_KEY } from "@/constants/api/api.constant";
+import { proxyDeleteUploadAsset } from "@/lib/api/uploadProxy";
 import { toUserFriendlyErrorMessage } from "@/lib/http/handleAxiosError";
 import { isRecord, slugify } from "@/lib/utils/extract";
 
@@ -323,4 +324,8 @@ export async function POST(req: Request): Promise<Response> {
   } catch (error: unknown) {
     return createProxyErrorResponse(error);
   }
+}
+
+export async function DELETE(req: Request): Promise<Response> {
+  return proxyDeleteUploadAsset(req, "/v1/api/upload/image");
 }

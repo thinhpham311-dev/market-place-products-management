@@ -5,7 +5,11 @@ import { Button } from '@/components/ui/Button';
 import { Icons } from '@/components/ui/Icons';
 import { ConfirmDeleteModal } from '@/components/ui/ConfirmDeleteModal';
 import { ImageUploadField } from '@/components/ui/ImageUploadField';
-import { apiUploadImages } from '@/services/UploadService';
+import {
+  apiUploadImageFromUrl,
+  apiUploadImages,
+  getUploadErrorMessage,
+} from '@/services/UploadService';
 import { useAppDispatch } from '@/store/hooks';
 import { showToast } from '@/store/slices/uiSlice';
 
@@ -37,6 +41,7 @@ export const MediaTab: React.FC<MediaTabProps> = ({
   const [newImageUrl, setNewImageUrl] = useState('');
   const [pendingDeleteIndex, setPendingDeleteIndex] = useState<number | null>(null);
   const [isUploadingGallery, setIsUploadingGallery] = useState(false);
+  const [isUploadingUrl, setIsUploadingUrl] = useState(false);
   const [galleryProgress, setGalleryProgress] = useState<{ completed: number; total: number } | null>(null);
   const [isGalleryDragActive, setIsGalleryDragActive] = useState(false);
   const [galleryError, setGalleryError] = useState<string | null>(null);
@@ -64,6 +69,45 @@ export const MediaTab: React.FC<MediaTabProps> = ({
         setThumbnail(trimmed);
       }
       setNewImageUrl('');
+    }
+  };
+
+  const handleUploadGalleryUrlToCloudinary = async () => {
+    const trimmed = newImageUrl.trim();
+    if (!trimmed || isUploadingUrl || isUploadingGallery) return;
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      setGalleryError('Vui lòng nhập URL hình ảnh bắt đầu bằng http:// hoặc https://.');
+      return;
+    }
+
+    setGalleryError(null);
+    setIsUploadingUrl(true);
+    try {
+      const result = await apiUploadImageFromUrl(trimmed, { folderName: 'products' });
+      const cleanedExisting = images.filter((img) => !isPlaceholderImage(img));
+      const nextImages = cleanedExisting.includes(result.imageUrl)
+        ? cleanedExisting
+        : [...cleanedExisting, result.imageUrl];
+      setImages(nextImages);
+      if (isPlaceholderImage(thumbnail)) {
+        setThumbnail(result.imageUrl);
+      }
+      setNewImageUrl('');
+      dispatch(
+        showToast({
+          message: 'Đã tải ảnh từ URL lên Cloudinary và thêm vào bộ sưu tập!',
+          type: 'success',
+        })
+      );
+    } catch (err: unknown) {
+      const msg = getUploadErrorMessage(
+        err,
+        'Không thể tải ảnh từ URL lên Cloudinary.'
+      );
+      setGalleryError(msg);
+      dispatch(showToast({ message: msg, type: 'error' }));
+    } finally {
+      setIsUploadingUrl(false);
     }
   };
 
@@ -290,11 +334,12 @@ export const MediaTab: React.FC<MediaTabProps> = ({
           </div>
         )}
 
-        {/* Paste URL fallback */}
-        <div className="flex items-center gap-2">
+        {/* Paste URL fallback + Upload URL to Cloudinary (/v1/api/upload/image/cloundary) */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
           <input
             type="url"
             value={newImageUrl}
+            disabled={isUploadingUrl || isUploadingGallery}
             onChange={(e) => setNewImageUrl(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -302,13 +347,26 @@ export const MediaTab: React.FC<MediaTabProps> = ({
                 handleAddImage();
               }
             }}
-            placeholder="Hoặc dán URL hình ảnh phụ rồi nhấn Thêm ảnh..."
-            className="flex-1 text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-900 dark:text-white outline-none focus:border-indigo-500"
+            placeholder="Hoặc dán URL hình ảnh phụ rồi nhấn Upload Cloudinary / Thêm ảnh..."
+            className="flex-1 min-w-[200px] text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-slate-900 dark:text-white outline-none focus:border-indigo-500 disabled:opacity-60"
           />
           <Button
             type="button"
             size="sm"
+            variant="outline"
+            isLoading={isUploadingUrl}
+            disabled={isUploadingUrl || isUploadingGallery || !newImageUrl.trim()}
+            onClick={() => void handleUploadGalleryUrlToCloudinary()}
+            leftIcon={<Icons.Cloud size={14} />}
+            title="Tải ảnh từ URL lên Cloudinary qua /v1/api/upload/image/cloundary"
+          >
+            {isUploadingUrl ? 'Đang tải...' : 'Upload Cloudinary'}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
             variant="secondary"
+            disabled={isUploadingUrl || isUploadingGallery}
             onClick={handleAddImage}
             leftIcon={<Icons.Plus size={14} />}
           >

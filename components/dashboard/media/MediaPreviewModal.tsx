@@ -13,15 +13,19 @@ import { formatMediaDateLabel } from './mediaTypes';
 interface MediaPreviewModalProps {
   asset: CloudinaryImageAsset | null;
   copiedId: string | null;
+  isDeleting?: boolean;
   onClose: () => void;
   onCopyUrl: (asset: CloudinaryImageAsset) => void;
+  onDelete: (asset: CloudinaryImageAsset) => void;
 }
 
 export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
   asset,
   copiedId,
+  isDeleting = false,
   onClose,
   onCopyUrl,
+  onDelete,
 }) => {
   return (
     <Modal
@@ -33,6 +37,18 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
       footer={
         asset && (
           <>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              isLoading={isDeleting}
+              disabled={isDeleting}
+              onClick={() => onDelete(asset)}
+              leftIcon={<Icons.Trash2 size={14} />}
+              className="mr-auto"
+            >
+              Xóa ảnh
+            </Button>
             <a
               href={asset.secureUrl}
               target="_blank"

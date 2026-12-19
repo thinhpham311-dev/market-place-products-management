@@ -336,3 +336,86 @@ export function useProductInventoryPermission() {
     userAuthorities: user?.authority || [],
   };
 }
+
+export const WAREHOUSE_ALL_ROLES = [
+  'SUPER_ADMIN',
+  'SHOP_OWNER',
+  'WAREHOUSE_MANAGER',
+  'WAREHOUSE_STAFF',
+] as const;
+
+export function isWarehouseManager(
+  user?: { role?: string; authority?: string[]; email?: string } | null
+): boolean {
+  if (!user) return false;
+  const normalizedRole = normalizeRoleKey(user.role);
+  const authKeys = Array.isArray(user.authority)
+    ? user.authority.map((a) => normalizeRoleKey(a))
+    : [];
+
+  return (
+    normalizedRole === 'WAREHOUSE_MANAGER' ||
+    authKeys.includes('WAREHOUSE_MANAGER')
+  );
+}
+
+export function isWarehouseStaff(
+  user?: { role?: string; authority?: string[]; email?: string } | null
+): boolean {
+  if (!user) return false;
+  const normalizedRole = normalizeRoleKey(user.role);
+  const authKeys = Array.isArray(user.authority)
+    ? user.authority.map((a) => normalizeRoleKey(a))
+    : [];
+
+  return (
+    normalizedRole === 'WAREHOUSE_STAFF' ||
+    authKeys.includes('WAREHOUSE_STAFF') ||
+    authKeys.includes('WAREHOUSE') ||
+    authKeys.includes('INVENTORY')
+  );
+}
+
+/**
+ * Matches WarehouseRouter RBAC matrix:
+ * - Create/Delete warehouse & Assign/Revoke roles: SUPER_ADMIN, SHOP_OWNER
+ * - Update warehouse, Outbound, Adjustment, Create Transfer: SUPER_ADMIN, SHOP_OWNER, WAREHOUSE_MANAGER
+ * - View warehouse/inventory/summary/movements/receipts/transfers & Inbound: SUPER_ADMIN, SHOP_OWNER, WAREHOUSE_MANAGER, WAREHOUSE_STAFF
+ */
+export function getWarehousePermissions(
+  user?: { role?: string; authority?: string[]; email?: string } | null
+) {
+  const superAdmin = isSuperAdmin(user);
+  const shopOwner = isShopOwner(user);
+  const whManager = isWarehouseManager(user);
+  const whStaff = isWarehouseStaff(user);
+
+  const isAdminOrOwner = superAdmin || shopOwner;
+  const isManagerOrAbove = isAdminOrOwner || whManager;
+  const isStaffOrAbove = isManagerOrAbove || whStaff;
+
+  return {
+    isSuperAdmin: superAdmin,
+    isShopOwner: shopOwner,
+    isWarehouseManager: whManager,
+    isWarehouseStaff: whStaff,
+    canAssignRoles: isAdminOrOwner,
+    canCreateWarehouse: isAdminOrOwner,
+    canDeleteWarehouse: isAdminOrOwner,
+    canUpdateWarehouse: isManagerOrAbove,
+    canViewWarehouse: isStaffOrAbove,
+    canCreateInbound: isStaffOrAbove,
+    canCreateOutbound: isManagerOrAbove,
+    canCreateAdjustment: isManagerOrAbove,
+    canCreateTransfer: isManagerOrAbove,
+    canOperateTransfer: isStaffOrAbove,
+  };
+}
+
+export function useWarehousePermissions() {
+  const user = useAppSelector((s) => s.auth.user);
+  return {
+    ...getWarehousePermissions(user),
+    user,
+  };
+}

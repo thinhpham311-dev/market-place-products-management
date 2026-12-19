@@ -192,10 +192,20 @@ const ENDPOINT_LABELS: ReadonlyArray<readonly [string, string]> = [
   ["/category/update", "Cập nhật danh mục"],
   ["/category/status", "Cập nhật danh mục"],
   ["/shop/refreshtoken", "Làm mới phiên đăng nhập"],
+  ["/upload/image/cloundary", "Tải ảnh từ URL lên Cloudinary"],
+  ["/upload/image/thumb-list", "Tải lên danh sách ảnh"],
+  ["/upload/image/thumb", "Tải lên ảnh đại diện"],
   ["/upload/image", "Tải lên hình ảnh"],
   ["/upload/folders", "Danh sách thư mục Cloudinary"],
   ["/upload/images", "Danh sách hình ảnh Cloudinary"],
   ["/upload/assets", "Danh sách tài nguyên Cloudinary"],
+  ["/warehouse/assign-role", "Phân quyền nhân sự kho"],
+  ["/warehouse/user-assignments", "Danh sách phân quyền kho"],
+  ["/warehouse/assignments", "Thu hồi quyền kho"],
+  ["/warehouse/transfers", "Điều chuyển tồn kho"],
+  ["/warehouse/receipts", "Phiếu nhập/xuất kho"],
+  ["/warehouse/shop", "Danh sách kho hàng theo cửa hàng"],
+  ["/warehouse", "Quản lý kho hàng"],
 ];
 
 export function resolveApiEndpointLabel(endpoint: string): string {
@@ -203,10 +213,26 @@ export function resolveApiEndpointLabel(endpoint: string): string {
   return match ? match[1] : endpoint;
 }
 
+function isSilentErrorConfig(config?: AxiosRequestConfig): boolean {
+  if (!config?.headers) return false;
+  const headersAny = config.headers as Record<string, unknown> & {
+    get?: (key: string) => unknown;
+  };
+  const val =
+    typeof headersAny.get === "function"
+      ? headersAny.get("x-silent-error")
+      : headersAny["x-silent-error"];
+  return val === "1" || val === "true" || val === true;
+}
+
 function notifyServerError(
   normalized: { status: number; message: string },
   reqUrl: string,
+  config?: AxiosRequestConfig,
 ) {
+  if (isSilentErrorConfig(config)) {
+    return;
+  }
   if (
     normalized.status >= 500 &&
     !reqUrl.includes("/shop/signin") &&
@@ -274,7 +300,7 @@ BaseService.interceptors.response.use(
           errors: data.errors,
           isAxiosError: true,
         };
-        notifyServerError(normalized, reqUrl);
+        notifyServerError(normalized, reqUrl, response.config);
         return Promise.reject(normalized);
       }
     }
@@ -369,13 +395,13 @@ BaseService.interceptors.response.use(
           store.dispatch(userLoggedOut());
         }
         const normalizedRefreshErr = handleAxiosError(refreshError);
-        notifyServerError(normalizedRefreshErr, reqUrl);
+        notifyServerError(normalizedRefreshErr, reqUrl, originalRequest);
         return Promise.reject(normalizedRefreshErr);
       }
     }
 
     const normalized = handleAxiosError(error);
-    notifyServerError(normalized, reqUrl);
+    notifyServerError(normalized, reqUrl, originalRequest);
     return Promise.reject(normalized);
   },
 );

@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useRef } from 'react';
+import { formatFileBytes } from '@/services/CloudinaryService';
+import { ConfirmDeleteModal } from '@/components/ui/ConfirmDeleteModal';
 import { useCloudinaryMedia } from './useCloudinaryMedia';
 import { MediaHeader } from './MediaHeader';
 import { MediaFolderSidebar } from './MediaFolderSidebar';
@@ -24,6 +26,10 @@ export const CloudinaryMediaManager: React.FC = () => {
   const triggerUploadDialog = () => {
     uploadInputRef.current?.click();
   };
+
+  const pendingTargets = media.pendingDeleteAssets;
+  const singleTarget = pendingTargets.length === 1 ? pendingTargets[0] : null;
+  const totalPendingBytes = pendingTargets.reduce((sum, item) => sum + (item.bytes || 0), 0);
 
   return (
     <div
@@ -110,9 +116,16 @@ export const CloudinaryMediaManager: React.FC = () => {
           isLoadingMore={media.isLoadingMore}
           hasMorePages={media.hasMorePages}
           copiedId={media.copiedId}
+          selectedIds={media.selectedIds}
+          deletingIds={media.deletingIds}
           onSelectFolder={media.handleSelectFolder}
           onPreviewAsset={media.setPreviewAsset}
           onCopyUrl={(asset) => void media.handleCopyUrl(asset)}
+          onDeleteAsset={media.requestDeleteAsset}
+          onToggleSelectAsset={media.toggleSelectAsset}
+          onToggleSelectAllVisible={media.toggleSelectAllVisible}
+          onClearSelection={media.clearSelection}
+          onBulkDeleteSelected={media.requestBulkDeleteSelected}
           onTriggerUpload={triggerUploadDialog}
           onLoadMore={() => void media.handleLoadMore()}
         />
@@ -121,8 +134,54 @@ export const CloudinaryMediaManager: React.FC = () => {
       <MediaPreviewModal
         asset={media.previewAsset}
         copiedId={media.copiedId}
+        isDeleting={Boolean(media.previewAsset && media.deletingIds[media.previewAsset.publicId])}
         onClose={() => media.setPreviewAsset(null)}
         onCopyUrl={(asset) => void media.handleCopyUrl(asset)}
+        onDelete={media.requestDeleteAsset}
+      />
+
+      <ConfirmDeleteModal
+        isOpen={pendingTargets.length > 0}
+        isLoading={media.isDeletingConfirm}
+        title={
+          singleTarget
+            ? 'Xác nhận xóa hình ảnh Cloudinary'
+            : `Xác nhận xóa ${pendingTargets.length} hình ảnh Cloudinary`
+        }
+        subtitle="Tệp ảnh sẽ bị xóa vĩnh viễn khỏi Cloudinary và không thể khôi phục."
+        message={
+          singleTarget
+            ? 'Bạn có chắc chắn muốn xóa tệp ảnh này khỏi Cloudinary? Các sản phẩm hoặc danh mục đang sử dụng URL này có thể bị lỗi hiển thị ảnh.'
+            : `Bạn có chắc chắn muốn xóa ${pendingTargets.length} tệp ảnh đã chọn khỏi Cloudinary? Các trang đang dùng những URL này có thể bị mất hình ảnh.`
+        }
+        itemName={
+          singleTarget ? singleTarget.fileName : `${pendingTargets.length} tệp hình ảnh đã chọn`
+        }
+        itemSubtitle={
+          singleTarget
+            ? singleTarget.publicId
+            : pendingTargets
+                .slice(0, 3)
+                .map((item) => item.fileName)
+                .join(', ') + (pendingTargets.length > 3 ? ` (+${pendingTargets.length - 3} tệp khác)` : '')
+        }
+        itemMeta={
+          singleTarget
+            ? `${singleTarget.format.toUpperCase()} • ${formatFileBytes(singleTarget.bytes)}${
+                singleTarget.folder ? ` • /${singleTarget.folder}` : ''
+              }`
+            : `Tổng dung lượng: ${formatFileBytes(totalPendingBytes)}`
+        }
+        itemImage={singleTarget ? singleTarget.thumbUrl || singleTarget.secureUrl : undefined}
+        confirmLabel={
+          media.isDeletingConfirm
+            ? 'Đang xóa...'
+            : singleTarget
+              ? 'Xóa hình ảnh'
+              : `Xóa ${pendingTargets.length} ảnh`
+        }
+        onClose={media.cancelDelete}
+        onConfirm={() => void media.confirmDeleteAssets()}
       />
     </div>
   );

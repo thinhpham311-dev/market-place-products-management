@@ -1,1 +1,1 @@
-export { GET, POST } from "@/app/api/upload/image/route";
+export { GET, POST, DELETE } from "@/app/api/upload/image/route";

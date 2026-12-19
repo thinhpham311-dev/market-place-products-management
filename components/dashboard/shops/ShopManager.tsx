@@ -8,9 +8,12 @@ import {
   deleteShop,
   setActiveShop,
   addWarehouse,
+  upsertWarehouse,
 } from '@/store/slices/scopeSlice';
 import { showToast, showErrorToast } from '@/store/slices/uiSlice';
 import { IShop, IWarehouse } from '@/types/scope';
+import { WarehouseService, toScopeWarehouse } from '@/services/WarehouseService';
+import { getApiErrorMessage } from '@/lib/http/handleAxiosError';
 import { Icons } from '@/components/ui/Icons';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDeleteModal } from '@/components/ui/ConfirmDeleteModal';
@@ -190,34 +193,72 @@ export const ShopManager: React.FC = () => {
   };
 
   // Save warehouse
-  const handleSaveWarehouse = (form: WarehouseFormData) => {
+  const handleSaveWarehouse = async (form: WarehouseFormData) => {
     if (!targetShopForWh || !form.name.trim() || !form.code.trim()) {
       dispatch(showErrorToast('Vui lòng nhập tên và mã kho hàng.'));
       return;
     }
 
     const cleanCode = form.code.trim().toUpperCase();
-    const newWhId = `wh-${Date.now().toString(36)}`;
-    const newWh: IWarehouse = {
-      id: newWhId,
-      shopId: targetShopForWh.id,
-      name: form.name.trim(),
-      code: cleanCode,
-      address: form.address.trim(),
-      managerName: form.managerName.trim(),
-      phone: form.phone.trim(),
-      capacity: Number(form.capacity) || 10000,
-      currentStockCount: 0,
-      status: 'ACTIVE',
-      createdAt: new Date().toISOString().split('T')[0],
-    };
+    try {
+      const created = await WarehouseService.createWarehouse({
+        shopId: targetShopForWh.id,
+        name: form.name.trim(),
+        code: cleanCode,
+        address: form.address.trim(),
+        managerName: form.managerName.trim() || undefined,
+        phone: form.phone.trim() || undefined,
+        capacity: Number(form.capacity) || 10000,
+        status: 'ACTIVE',
+      });
 
-    dispatch(addWarehouse(newWh));
-    dispatch(
-      showToast(
-        `Đã thêm kho "${newWh.name}" cho gian hàng ${targetShopForWh.name}!`
-      )
-    );
+      if (created) {
+        dispatch(upsertWarehouse(toScopeWarehouse(created)));
+      } else {
+        const newWhId = `wh-${Date.now().toString(36)}`;
+        const newWh: IWarehouse = {
+          id: newWhId,
+          shopId: targetShopForWh.id,
+          name: form.name.trim(),
+          code: cleanCode,
+          address: form.address.trim(),
+          managerName: form.managerName.trim(),
+          phone: form.phone.trim(),
+          capacity: Number(form.capacity) || 10000,
+          currentStockCount: 0,
+          status: 'ACTIVE',
+          createdAt: new Date().toISOString().split('T')[0],
+        };
+        dispatch(addWarehouse(newWh));
+      }
+      dispatch(
+        showToast(
+          `Đã thêm kho "${form.name.trim()}" cho gian hàng ${targetShopForWh.name}!`
+        )
+      );
+    } catch (err) {
+      const newWhId = `wh-${Date.now().toString(36)}`;
+      const newWh: IWarehouse = {
+        id: newWhId,
+        shopId: targetShopForWh.id,
+        name: form.name.trim(),
+        code: cleanCode,
+        address: form.address.trim(),
+        managerName: form.managerName.trim(),
+        phone: form.phone.trim(),
+        capacity: Number(form.capacity) || 10000,
+        currentStockCount: 0,
+        status: 'ACTIVE',
+        createdAt: new Date().toISOString().split('T')[0],
+      };
+      dispatch(addWarehouse(newWh));
+      dispatch(
+        showErrorToast(
+          `API POST /warehouse chưa phản hồi (${getApiErrorMessage(err)}). Đã tạo kho cục bộ.`
+        )
+      );
+    }
+
     setIsWarehouseModalOpen(false);
   };
 

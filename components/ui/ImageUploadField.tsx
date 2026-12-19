@@ -1,7 +1,11 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { apiUploadImage, getUploadErrorMessage } from '@/services/UploadService';
+import {
+  apiUploadImage,
+  apiUploadImageFromUrl,
+  getUploadErrorMessage,
+} from '@/services/UploadService';
 import { useAppDispatch } from '@/store/hooks';
 import { showToast } from '@/store/slices/uiSlice';
 import { Button } from '@/components/ui/Button';
@@ -37,9 +41,43 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
   const dispatch = useAppDispatch();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [isUploadingLink, setIsUploadingLink] = useState(false);
   const [progress, setProgress] = useState(0);
   const [isDragActive, setIsDragActive] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const isAnyBusy = isUploading || isUploadingLink;
+
+  const handleUploadFromLink = async () => {
+    const cleanUrl = value.trim();
+    if (!cleanUrl || isAnyBusy || disabled) return;
+    if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
+      setErrorMessage('Vui lòng nhập đường dẫn hình ảnh bắt đầu bằng http:// hoặc https://.');
+      return;
+    }
+
+    setErrorMessage(null);
+    setIsUploadingLink(true);
+    try {
+      const result = await apiUploadImageFromUrl(cleanUrl, { folderName });
+      onChange(result.imageUrl);
+      dispatch(
+        showToast({
+          message: 'Đã tải ảnh từ URL lên Cloudinary thành công!',
+          type: 'success',
+        })
+      );
+    } catch (err: unknown) {
+      const msg = getUploadErrorMessage(
+        err,
+        'Không thể tải ảnh từ URL lên Cloudinary. Vui lòng thử lại.'
+      );
+      setErrorMessage(msg);
+      dispatch(showToast({ message: msg, type: 'error' }));
+    } finally {
+      setIsUploadingLink(false);
+    }
+  };
 
   const handleUploadFile = async (file: File | undefined | null) => {
     if (!file || isUploading || disabled) return;
@@ -102,6 +140,9 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
   };
 
   const trimmedValue = value.trim();
+  const canUploadFromLink =
+    (trimmedValue.startsWith('http://') || trimmedValue.startsWith('https://')) &&
+    !trimmedValue.includes('res.cloudinary.com/');
 
   if (compact) {
     return (
@@ -160,13 +201,29 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
             size="sm"
             variant="secondary"
             isLoading={isUploading}
-            disabled={disabled || isUploading}
+            disabled={disabled || isAnyBusy}
             onClick={triggerFilePicker}
             leftIcon={<Icons.Upload size={14} />}
             className="shrink-0"
           >
             {isUploading ? `${progress}%` : 'Tải ảnh'}
           </Button>
+
+          {canUploadFromLink && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              isLoading={isUploadingLink}
+              disabled={disabled || isAnyBusy}
+              onClick={() => void handleUploadFromLink()}
+              leftIcon={<Icons.Cloud size={14} />}
+              className="shrink-0"
+              title="Đưa ảnh từ URL này lên Cloudinary (/v1/api/upload/image/cloundary)"
+            >
+              {isUploadingLink ? 'Đang tải...' : 'Lưu Cloud'}
+            </Button>
+          )}
 
           {trimmedValue && !isUploading && (
             <button
@@ -314,22 +371,39 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
         </div>
       </div>
 
-      {/* Fallback direct URL input */}
-      <div className="flex items-center gap-2">
+      {/* Fallback direct URL input + upload link to Cloudinary (/v1/api/upload/image/cloundary) */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
         <span className="text-[11px] font-medium text-slate-400 shrink-0">
           Hoặc dán URL:
         </span>
-        <input
-          type={inputType}
-          value={value}
-          disabled={disabled || isUploading}
-          onChange={(e) => {
-            setErrorMessage(null);
-            onChange(e.target.value);
-          }}
-          placeholder={placeholder}
-          className="flex-1 text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-slate-900 dark:text-white outline-none focus:border-indigo-500 disabled:opacity-60"
-        />
+        <div className="flex items-center gap-2 flex-1 min-w-0">
+          <input
+            type={inputType}
+            value={value}
+            disabled={disabled || isAnyBusy}
+            onChange={(e) => {
+              setErrorMessage(null);
+              onChange(e.target.value);
+            }}
+            placeholder={placeholder}
+            className="flex-1 min-w-0 text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-slate-900 dark:text-white outline-none focus:border-indigo-500 disabled:opacity-60"
+          />
+          {canUploadFromLink && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              isLoading={isUploadingLink}
+              disabled={disabled || isAnyBusy}
+              onClick={() => void handleUploadFromLink()}
+              leftIcon={<Icons.Cloud size={14} />}
+              className="shrink-0"
+              title="Tải ảnh từ URL lên Cloudinary (/v1/api/upload/image/cloundary)"
+            >
+              {isUploadingLink ? 'Đang tải...' : 'Upload Cloudinary'}
+            </Button>
+          )}
+        </div>
       </div>
 
       {errorMessage && (

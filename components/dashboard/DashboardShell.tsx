@@ -18,7 +18,7 @@ import { Header } from '@/components/dashboard/Header';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { useThemeSync } from '@/components/ui/ThemeToggle';
 import { useLanguageSync } from '@/lib/i18n/useTranslation';
-import { isCategoryManager } from '@/lib/auth/permissions';
+import { isCategoryManager, isSuperAdmin } from '@/lib/auth/permissions';
 import { ToastAlert } from './shell/ToastAlert';
 import { ApiErrorFallback } from './shell/ApiErrorFallback';
 
@@ -126,9 +126,11 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
     return null;
   }
 
+  const isSuper = isSuperAdmin(user);
   const isCatManager = isCategoryManager(user);
   const isProductOrInventory =
     pathname.startsWith('/products') || pathname.startsWith('/inventory');
+  const isMediaPage = pathname.startsWith('/media');
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -170,7 +172,13 @@ export const DashboardShell: React.FC<{ children: React.ReactNode }> = ({ childr
         />
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
-          {isCatManager && isProductOrInventory ? (
+          {isMediaPage && !isSuper ? (
+            <AccessDenied
+              featureName="Thư viện ảnh Cloudinary (Media)"
+              allowedRoles={['SUPER_ADMIN']}
+              description="Trang quản lý thư mục và tệp hình ảnh Cloudinary chỉ dành riêng cho tài khoản có vai trò SUPER_ADMIN."
+            />
+          ) : isCatManager && isProductOrInventory ? (
             <AccessDenied
               featureName={
                 pathname.startsWith('/inventory')

@@ -35,7 +35,7 @@ export default function DashboardPage() {
         router.replace('/?tab=overview');
         return;
       }
-      if (tab === 'shops' && !isSuper) {
+      if ((tab === 'shops' || tab === 'media') && !isSuper) {
         router.replace('/?tab=overview');
         return;
       }

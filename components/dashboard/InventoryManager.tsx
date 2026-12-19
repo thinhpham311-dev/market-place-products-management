@@ -5,13 +5,28 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { setActiveWarehouse } from '@/store/slices/scopeSlice';
 import { Product, InventoryLog } from '@/types/product';
+import {
+  ReceiptType,
+  WarehouseInventoryItem,
+  WarehouseStockSummary,
+} from '@/types/warehouse';
+import { WarehouseService } from '@/services/WarehouseService';
+import { useWarehousePermissions } from '@/lib/auth/permissions';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { Icons } from '@/components/ui/Icons';
 import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
 import { InventoryStatsCards } from './inventory/InventoryStatsCards';
 import { InventoryStockTable } from './inventory/InventoryStockTable';
-import { InventoryLogsTable } from './inventory/InventoryLogsTable';
 import { StockTransferModal } from './inventory/StockTransferModal';
+import { StockOperationModal } from './warehouse/StockOperationModal';
+import { WarehouseReceiptsPanel } from './warehouse/WarehouseReceiptsPanel';
+import { StockTransfersPanel } from './warehouse/StockTransfersPanel';
+import { WarehouseMovementsPanel } from './warehouse/WarehouseMovementsPanel';
+import { WarehouseRolesPanel } from './warehouse/WarehouseRolesPanel';
+import { WarehouseDetailModal } from './warehouse/WarehouseDetailModal';
+
+type WarehouseSubTab = 'stock' | 'receipts' | 'transfers' | 'movements' | 'roles';
 
 interface InventoryManagerProps {
   products: Product[];
@@ -27,24 +42,49 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
   const { t } = useTranslation();
+  const perms = useWarehousePermissions();
 
   const { shops, warehouses, activeShopId, activeWarehouseId } = useAppSelector(
-    (s) => s.scope
+    (s) => s.scope,
   );
 
   const activeShop = shops.find((s) => s.id === activeShopId);
   const activeWarehouse = warehouses.find((w) => w.id === activeWarehouseId);
 
   const tabParam = searchParams.get('tab');
-  const activeSubTab: 'stock' | 'logs' = tabParam === 'logs' ? 'logs' : 'stock';
+  const activeSubTab: WarehouseSubTab =
+    tabParam === 'receipts'
+      ? 'receipts'
+      : tabParam === 'transfers'
+      ? 'transfers'
+      : tabParam === 'movements' || tabParam === 'logs'
+      ? 'movements'
+      : tabParam === 'roles'
+      ? 'roles'
+      : 'stock';
 
   const statusParam = searchParams.get('status');
   const filterStockStatus: 'all' | 'low' | 'out' =
     statusParam === 'low' || statusParam === 'out' ? statusParam : 'all';
 
-  const [searchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  // Live API inventory & summary for active warehouse
+  const [apiSummary, setApiSummary] = useState<WarehouseStockSummary | null>(null);
+  const [apiInventory, setApiInventory] = useState<WarehouseInventoryItem[]>([]);
+  const [loadingApiStock, setLoadingApiStock] = useState(false);
+  const [stockSource, setStockSource] = useState<'catalog' | 'api'>('catalog');
+
+  // Modals
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
-  const [transferTargetProduct, setTransferTargetProduct] = useState<Product | undefined>(undefined);
+  const [transferTargetProduct, setTransferTargetProduct] = useState<Product | undefined>(
+    undefined,
+  );
+  const [stockOpOpen, setStockOpOpen] = useState(false);
+  const [stockOpType, setStockOpType] = useState<ReceiptType>('INBOUND');
+  const [stockOpProduct, setStockOpProduct] = useState<Product | undefined>(undefined);
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
 
   const updateUrlParams = useCallback(
     (updates: Record<string, string>) => {
@@ -52,7 +92,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       Object.entries(updates).forEach(([k, v]) => params.set(k, v));
       router.replace(`${pathname}?${params.toString()}`, { scroll: false });
     },
-    [pathname, router, searchParams]
+    [pathname, router, searchParams],
   );
 
   useEffect(() => {
@@ -61,7 +101,46 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     }
   }, [searchParams, updateUrlParams]);
 
-  const setActiveSubTab = (tab: 'stock' | 'logs') => {
+  // Fetch live warehouse summary & inventory when a specific warehouse is active
+  useEffect(() => {
+    if (!activeWarehouseId || activeWarehouseId === 'all') {
+      return;
+    }
+
+    let cancelled = false;
+    const loadOverview = async () => {
+      setLoadingApiStock(true);
+      const [summaryRes, inventoryRes] = await Promise.allSettled([
+        WarehouseService.getWarehouseStockSummary(activeWarehouseId),
+        WarehouseService.getWarehouseInventory(activeWarehouseId, { limit: 100 }),
+      ]);
+
+      if (cancelled) return;
+
+      if (summaryRes.status === 'fulfilled') {
+        setApiSummary(summaryRes.value);
+      } else {
+        setApiSummary(null);
+      }
+
+      if (inventoryRes.status === 'fulfilled') {
+        setApiInventory(inventoryRes.value);
+      } else {
+        setApiInventory([]);
+      }
+      setLoadingApiStock(false);
+    };
+
+    void loadOverview();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWarehouseId, refreshKey]);
+
+  const effectiveApiSummary = activeWarehouseId === 'all' ? null : apiSummary;
+  const effectiveApiInventory = activeWarehouseId === 'all' ? [] : apiInventory;
+
+  const setActiveSubTab = (tab: WarehouseSubTab) => {
     updateUrlParams({ tab });
   };
 
@@ -76,14 +155,21 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     }
     if (whId === 'wh-a1') return Math.round(p.stock * 0.5);
     if (whId === 'wh-a2') return Math.round(p.stock * 0.3);
-    if (whId === 'wh-b1') return Math.max(0, p.stock - Math.round(p.stock * 0.5) - Math.round(p.stock * 0.3));
+    if (whId === 'wh-b1') {
+      return Math.max(
+        0,
+        p.stock - Math.round(p.stock * 0.5) - Math.round(p.stock * 0.3),
+      );
+    }
     return Math.max(0, Math.round(p.stock / 3));
   };
 
   const filteredProducts = products.filter((p) => {
-    if (searchTerm) {
-      const q = searchTerm.toLowerCase();
-      if (!p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) return false;
+    if (searchTerm.trim()) {
+      const q = searchTerm.trim().toLowerCase();
+      if (!p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) {
+        return false;
+      }
     }
     const currentStock = getProductStockForScope(p, activeWarehouseId);
     const threshold =
@@ -91,12 +177,34 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
         ? p.lowStockThreshold
         : Math.max(1, Math.round(p.lowStockThreshold * 0.4));
 
-    if (filterStockStatus === 'low' && (currentStock > threshold || currentStock === 0)) return false;
+    if (filterStockStatus === 'low' && (currentStock > threshold || currentStock === 0)) {
+      return false;
+    }
     if (filterStockStatus === 'out' && currentStock > 0) return false;
     return true;
   });
 
-  const lowStockCount = products.filter((p) => {
+  const filteredApiInventory = effectiveApiInventory.filter((item) => {
+    if (searchTerm.trim()) {
+      const q = searchTerm.trim().toLowerCase();
+      if (
+        !item.productName.toLowerCase().includes(q) &&
+        !item.sku.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+    }
+    if (
+      filterStockStatus === 'low' &&
+      (item.quantity > item.lowStockThreshold || item.quantity === 0)
+    ) {
+      return false;
+    }
+    if (filterStockStatus === 'out' && item.quantity > 0) return false;
+    return true;
+  });
+
+  const localLowStockCount = products.filter((p) => {
     const s = getProductStockForScope(p, activeWarehouseId);
     const threshold =
       activeWarehouseId === 'all'
@@ -105,17 +213,42 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     return s <= threshold && s > 0;
   }).length;
 
-  const outOfStockCount = products.filter(
-    (p) => getProductStockForScope(p, activeWarehouseId) === 0
+  const localOutOfStockCount = products.filter(
+    (p) => getProductStockForScope(p, activeWarehouseId) === 0,
   ).length;
 
-  const totalUnits = products.reduce(
+  const localTotalUnits = products.reduce(
     (acc, p) => acc + getProductStockForScope(p, activeWarehouseId),
-    0
+    0,
   );
 
+  const displayTotalUnits =
+    effectiveApiSummary && effectiveApiSummary.totalQuantity > 0
+      ? effectiveApiSummary.totalQuantity
+      : localTotalUnits;
+  const displayProductCount =
+    effectiveApiSummary && effectiveApiSummary.totalSkus > 0
+      ? effectiveApiSummary.totalSkus
+      : products.length;
+  const displayLowStock =
+    effectiveApiSummary && effectiveApiSummary.totalSkus > 0
+      ? effectiveApiSummary.lowStockCount
+      : localLowStockCount;
+  const displayOutOfStock =
+    effectiveApiSummary && effectiveApiSummary.totalSkus > 0
+      ? effectiveApiSummary.outOfStockCount
+      : localOutOfStockCount;
+
   const handleOpenAdjust = (product: Product, type: 'in' | 'out' = 'in') => {
-    router.push(`/inventory/${product.id}/adjust?type=${type}`);
+    setStockOpProduct(product);
+    setStockOpType(type === 'out' ? 'OUTBOUND' : 'INBOUND');
+    setStockOpOpen(true);
+  };
+
+  const handleOpenOperation = (type: ReceiptType) => {
+    setStockOpProduct(undefined);
+    setStockOpType(type);
+    setStockOpOpen(true);
   };
 
   const handleOpenTransfer = (product?: Product) => {
@@ -123,22 +256,32 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     setIsTransferModalOpen(true);
   };
 
-  // Filter logs if a specific warehouse is active
+  const handleDataChanged = () => {
+    setRefreshKey((k) => k + 1);
+  };
+
   const filteredLogs = logs.filter((log) => {
     if (activeWarehouseId === 'all') return true;
     if (log.warehouseId) {
-      return log.warehouseId === activeWarehouseId || log.targetWarehouseId === activeWarehouseId;
+      return (
+        log.warehouseId === activeWarehouseId ||
+        log.targetWarehouseId === activeWarehouseId
+      );
     }
     return true;
   });
 
   return (
     <div className="space-y-6">
-      {/* Scope Context Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-gradient-to-r from-slate-50 via-indigo-50/30 to-emerald-50/30 dark:from-slate-900 dark:via-indigo-950/20 dark:to-emerald-950/20 border border-slate-200/80 dark:border-slate-800 shadow-xs">
+      {/* Scope Context Banner & Quick Warehouse Operations */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 rounded-2xl bg-gradient-to-r from-slate-50 via-indigo-50/30 to-emerald-50/30 dark:from-slate-900 dark:via-indigo-950/20 dark:to-emerald-950/20 border border-slate-200/80 dark:border-slate-800 shadow-xs">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0 shadow-xs">
-            {activeWarehouseId === 'all' ? <Icons.Boxes size={20} /> : <Icons.Store size={20} />}
+            {activeWarehouseId === 'all' ? (
+              <Icons.Boxes size={20} />
+            ) : (
+              <Icons.Store size={20} />
+            )}
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -146,9 +289,14 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 Phạm vi tồn kho:
               </span>
               {activeWarehouse ? (
-                <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100/70 dark:bg-emerald-950/60 px-2.5 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800/80">
+                <button
+                  type="button"
+                  onClick={() => setDetailModalOpen(true)}
+                  className="text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100/70 dark:bg-emerald-950/60 px-2.5 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800/80 hover:bg-emerald-100 transition-colors cursor-pointer"
+                  title="Xem chi tiết & tổng quan kho"
+                >
                   {activeWarehouse.name} [{activeWarehouse.code}]
-                </span>
+                </button>
               ) : activeShop ? (
                 <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-100/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-200 dark:border-indigo-800/80">
                   {activeShop.name} (Tất cả kho)
@@ -164,101 +312,400 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                   • Trưởng kho: <strong>{activeWarehouse.managerName}</strong>
                 </span>
               )}
+              {effectiveApiSummary && (
+                <Badge variant="success" size="sm">
+                  API Summary Live
+                </Badge>
+              )}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
               {activeWarehouseId !== 'all'
-                ? `Số liệu và phiếu biến động đang được lọc riêng biệt cho kho ${activeWarehouse?.code}.`
-                : 'Đang tổng hợp số lượng tồn kho trên toàn bộ mạng lưới chi nhánh và kho hàng.'}
+                ? `Số liệu, phiếu nhập/xuất và thẻ kho đang được lọc theo kho ${activeWarehouse?.code}.`
+                : 'Đang tổng hợp tồn kho toàn mạng lưới. Chọn 1 kho cụ thể để xem tổng quan sức chứa & thẻ kho chi tiết.'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-end sm:self-center">
+        <div className="flex flex-wrap items-center gap-2 self-end lg:self-center">
           {activeWarehouseId !== 'all' && (
-            <button
-              type="button"
-              onClick={() => dispatch(setActiveWarehouse('all'))}
-              className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-semibold px-2 py-1"
-            >
-              Xem tất cả kho
-            </button>
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                leftIcon={<Icons.Eye size={14} />}
+                onClick={() => setDetailModalOpen(true)}
+              >
+                Chi tiết kho
+              </Button>
+              <button
+                type="button"
+                onClick={() => dispatch(setActiveWarehouse('all'))}
+                className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-semibold px-2 py-1 cursor-pointer"
+              >
+                Tất cả kho
+              </button>
+            </>
           )}
 
-          {/* Action: Stock Transfer */}
-          <Button
-            variant="primary"
-            size="sm"
-            leftIcon={<Icons.Boxes size={16} />}
-            onClick={() => handleOpenTransfer()}
-          >
-            Điều Chuyển Kho
-          </Button>
+          {perms.canCreateInbound && (
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<Icons.Plus size={14} />}
+              onClick={() => handleOpenOperation('INBOUND')}
+            >
+              Nhập kho
+            </Button>
+          )}
+
+          {perms.canCreateOutbound && (
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<Icons.Minus size={14} />}
+              onClick={() => handleOpenOperation('OUTBOUND')}
+            >
+              Xuất kho
+            </Button>
+          )}
+
+          {perms.canCreateAdjustment && (
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<Icons.Sliders size={14} />}
+              onClick={() => handleOpenOperation('ADJUSTMENT')}
+            >
+              Kiểm kê
+            </Button>
+          )}
+
+          {perms.canCreateTransfer && (
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Icons.Boxes size={15} />}
+              onClick={() => handleOpenTransfer()}
+            >
+              Điều Chuyển Kho
+            </Button>
+          )}
         </div>
       </div>
 
+      {/* KPI Summary Cards */}
       <InventoryStatsCards
-        totalUnits={totalUnits}
-        productCount={products.length}
-        lowStockCount={lowStockCount}
-        outOfStockCount={outOfStockCount}
+        totalUnits={displayTotalUnits}
+        productCount={displayProductCount}
+        lowStockCount={displayLowStock}
+        outOfStockCount={displayOutOfStock}
       />
 
+      {/* Extra Warehouse Summary Bar when API summary is available */}
+      {effectiveApiSummary && activeWarehouse && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs text-xs">
+          <div>
+            <span className="text-[11px] text-slate-400">Khả dụng / Đang giữ chỗ</span>
+            <div className="font-bold text-slate-900 dark:text-white font-mono mt-0.5">
+              {effectiveApiSummary.availableQuantity.toLocaleString('vi-VN')} /{' '}
+              <span className="text-amber-600">
+                {effectiveApiSummary.reservedQuantity.toLocaleString('vi-VN')}
+              </span>
+            </div>
+          </div>
+          <div>
+            <span className="text-[11px] text-slate-400">Tổng giá trị tồn kho</span>
+            <div className="font-bold text-emerald-600 dark:text-emerald-400 font-mono mt-0.5">
+              {effectiveApiSummary.totalValue.toLocaleString('vi-VN')} ₫
+            </div>
+          </div>
+          <div>
+            <span className="text-[11px] text-slate-400">Sức chứa tối đa</span>
+            <div className="font-bold text-slate-800 dark:text-slate-200 font-mono mt-0.5">
+              {(effectiveApiSummary.capacity || activeWarehouse.capacity || 0).toLocaleString('vi-VN')} đv
+            </div>
+          </div>
+          <div>
+            <span className="text-[11px] text-slate-400">Tỷ lệ lấp đầy</span>
+            <div className="flex items-center gap-2 mt-1">
+              <div className="flex-1 h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${
+                    effectiveApiSummary.utilizationPercent >= 90
+                      ? 'bg-rose-500'
+                      : effectiveApiSummary.utilizationPercent >= 70
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${Math.min(100, effectiveApiSummary.utilizationPercent)}%` }}
+                />
+              </div>
+              <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
+                {effectiveApiSummary.utilizationPercent}%
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Operations Card with 5 URL-Synced Tabs */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-sm space-y-4">
-        <div className="sticky top-16 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 py-3 -mt-2">
-          <div className="flex items-center gap-2">
+        <div className="sticky top-16 z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 py-3 -mt-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-0.5">
             <button
+              type="button"
               onClick={() => setActiveSubTab('stock')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 activeSubTab === 'stock'
                   ? 'bg-indigo-600 text-white'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              {t('inventory.tab_stock_list')} ({products.length})
+              {t('inventory.tab_stock_list')} ({displayProductCount})
             </button>
             <button
-              onClick={() => setActiveSubTab('logs')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                activeSubTab === 'logs'
+              type="button"
+              onClick={() => setActiveSubTab('receipts')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeSubTab === 'receipts'
                   ? 'bg-indigo-600 text-white'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              {t('inventory.tab_logs')} ({filteredLogs.length})
+              Phiếu Nhập/Xuất
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('transfers')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeSubTab === 'transfers'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              Điều Chuyển Kho
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('movements')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeSubTab === 'movements'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              Thẻ Kho / Lịch Sử ({filteredLogs.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('roles')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeSubTab === 'roles'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              Phân Quyền Kho
             </button>
           </div>
 
           {activeSubTab === 'stock' && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {activeWarehouseId !== 'all' && (
+                <div className="flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setStockSource('catalog')}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      stockSource === 'catalog'
+                        ? 'bg-white dark:bg-slate-900 text-indigo-600 shadow-xs'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Danh mục ({products.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStockSource('api')}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      stockSource === 'api'
+                        ? 'bg-white dark:bg-slate-900 text-emerald-600 shadow-xs'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Tồn kho API ({effectiveApiInventory.length})
+                  </button>
+                </div>
+              )}
+
+              <div className="relative">
+                <Icons.Search
+                  size={14}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Tìm tên SP, SKU..."
+                  className="pl-8 pr-3 py-1.5 text-xs bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-indigo-500 w-44"
+                />
+              </div>
+
               <select
                 value={filterStockStatus}
-                onChange={(e) => setFilterStockStatus(e.target.value as 'all' | 'low' | 'out')}
+                onChange={(e) =>
+                  setFilterStockStatus(e.target.value as 'all' | 'low' | 'out')
+                }
                 className="text-xs bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-slate-800 dark:text-slate-200 outline-none"
               >
                 <option value="all">{t('inventory.filter_all_status')}</option>
                 <option value="low">
-                  {t('products.stock_low')} ({lowStockCount})
+                  {t('products.stock_low')} ({displayLowStock})
                 </option>
                 <option value="out">
-                  {t('products.tab_out_of_stock')} ({outOfStockCount})
+                  {t('products.tab_out_of_stock')} ({displayOutOfStock})
                 </option>
               </select>
             </div>
           )}
         </div>
 
-        {activeSubTab === 'stock' && (
-          <InventoryStockTable
-            products={filteredProducts}
+        {/* Tab 1: Stock List (Catalog + Live API Inventory) */}
+        {activeSubTab === 'stock' &&
+          (stockSource === 'api' && activeWarehouseId !== 'all' ? (
+            <div className="overflow-x-auto custom-scrollbar rounded-xl border border-slate-200/80 dark:border-slate-800">
+              <table className="w-full min-w-[720px] text-left text-xs text-slate-600 dark:text-slate-300">
+                <thead className="bg-slate-50 dark:bg-slate-800/70 text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="py-3 px-4 font-semibold">Sản phẩm / SKU</th>
+                    <th className="py-3 px-4 font-semibold">Vị trí kệ</th>
+                    <th className="py-3 px-4 font-semibold text-right">Tổng tồn</th>
+                    <th className="py-3 px-4 font-semibold text-right">Khả dụng</th>
+                    <th className="py-3 px-4 font-semibold text-right">Giữ chỗ</th>
+                    <th className="py-3 px-4 font-semibold text-right">Ngưỡng cảnh báo</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {loadingApiStock ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-slate-400">
+                        Đang tải tồn kho từ API GET /:warehouseId/inventory...
+                      </td>
+                    </tr>
+                  ) : filteredApiInventory.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-slate-400">
+                        Chưa có bản ghi tồn kho API cho kho này.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredApiInventory.map((item) => {
+                      const isOut = item.quantity === 0;
+                      const isLow = item.quantity > 0 && item.quantity <= item.lowStockThreshold;
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="py-3 px-4">
+                            <div className="font-semibold text-slate-900 dark:text-white">
+                              {item.productName}
+                            </div>
+                            <div className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400">
+                              {item.sku}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-slate-500">
+                            {item.location || '—'}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <Badge
+                              variant={isOut ? 'danger' : isLow ? 'warning' : 'success'}
+                            >
+                              {item.quantity}
+                            </Badge>
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono font-semibold">
+                            {item.availableQuantity}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-amber-600">
+                            {item.reservedQuantity}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-slate-500">
+                            ≥ {item.lowStockThreshold}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <InventoryStockTable
+              products={filteredProducts}
+              activeWarehouseId={activeWarehouseId}
+              warehouses={warehouses}
+              onOpenAdjust={handleOpenAdjust}
+              onOpenTransfer={handleOpenTransfer}
+            />
+          ))}
+
+        {/* Tab 2: Warehouse Receipts */}
+        {activeSubTab === 'receipts' && (
+          <WarehouseReceiptsPanel
             activeWarehouseId={activeWarehouseId}
             warehouses={warehouses}
-            onOpenAdjust={handleOpenAdjust}
-            onOpenTransfer={handleOpenTransfer}
+            refreshKey={refreshKey}
+            onOpenStockOperation={handleOpenOperation}
           />
         )}
 
-        {activeSubTab === 'logs' && <InventoryLogsTable logs={filteredLogs} />}
+        {/* Tab 3: Stock Transfers */}
+        {activeSubTab === 'transfers' && (
+          <StockTransfersPanel
+            shops={shops}
+            warehouses={warehouses}
+            activeShopId={activeShopId}
+            refreshKey={refreshKey}
+            onOpenCreateTransfer={() => handleOpenTransfer()}
+            onTransferChanged={handleDataChanged}
+          />
+        )}
+
+        {/* Tab 4: Stock Movements (Thẻ kho) */}
+        {activeSubTab === 'movements' && (
+          <WarehouseMovementsPanel
+            activeWarehouseId={activeWarehouseId}
+            warehouses={warehouses}
+            fallbackLogs={filteredLogs}
+            refreshKey={refreshKey}
+          />
+        )}
+
+        {/* Tab 5: Warehouse Role Assignments */}
+        {activeSubTab === 'roles' && (
+          <WarehouseRolesPanel
+            shops={shops}
+            warehouses={warehouses}
+            activeShopId={activeShopId}
+            activeWarehouseId={activeWarehouseId}
+          />
+        )}
       </div>
+
+      {/* Stock Operation Modal (Inbound / Outbound / Adjustment) */}
+      <StockOperationModal
+        isOpen={stockOpOpen}
+        onClose={() => {
+          setStockOpOpen(false);
+          setStockOpProduct(undefined);
+        }}
+        defaultType={stockOpType}
+        defaultWarehouseId={activeWarehouseId}
+        defaultProduct={stockOpProduct}
+        products={products}
+        onSuccess={handleDataChanged}
+      />
 
       {/* Stock Transfer Modal */}
       <StockTransferModal
@@ -269,7 +716,18 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
         }}
         products={products}
         defaultProductId={transferTargetProduct?.id}
-        defaultSourceWarehouseId={activeWarehouseId !== 'all' ? activeWarehouseId : undefined}
+        defaultSourceWarehouseId={
+          activeWarehouseId !== 'all' ? activeWarehouseId : undefined
+        }
+        onCreated={handleDataChanged}
+      />
+
+      {/* Active Warehouse Detail Modal */}
+      <WarehouseDetailModal
+        isOpen={detailModalOpen}
+        warehouse={activeWarehouse || null}
+        shopName={activeShop?.name}
+        onClose={() => setDetailModalOpen(false)}
       />
     </div>
   );

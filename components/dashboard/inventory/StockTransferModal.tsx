@@ -1,13 +1,25 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { transferStockBetweenWarehouses } from '@/store/slices/productsSlice';
 import { showToast, showErrorToast } from '@/store/slices/uiSlice';
 import { Product } from '@/types/product';
+import { StockTransfer } from '@/types/warehouse';
+import { WarehouseService } from '@/services/WarehouseService';
+import { getApiErrorMessage } from '@/lib/http/handleAxiosError';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Icons } from '@/components/ui/Icons';
+
+interface TransferLineRow {
+  rowId: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  quantity: number;
+  note: string;
+}
 
 interface StockTransferModalProps {
   isOpen: boolean;
@@ -15,6 +27,7 @@ interface StockTransferModalProps {
   products: Product[];
   defaultProductId?: string;
   defaultSourceWarehouseId?: string;
+  onCreated?: (transfer?: StockTransfer | null) => void;
 }
 
 export const StockTransferModal: React.FC<StockTransferModalProps> = ({
@@ -23,123 +36,213 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({
   products,
   defaultProductId,
   defaultSourceWarehouseId,
+  onCreated,
+}) => {
+  if (!isOpen) return null;
+
+  return (
+    <StockTransferModalInner
+      key={`${defaultProductId || 'none'}-${defaultSourceWarehouseId || 'default'}`}
+      onClose={onClose}
+      products={products}
+      defaultProductId={defaultProductId}
+      defaultSourceWarehouseId={defaultSourceWarehouseId}
+      onCreated={onCreated}
+    />
+  );
+};
+
+const StockTransferModalInner: React.FC<Omit<StockTransferModalProps, 'isOpen'>> = ({
+  onClose,
+  products,
+  defaultProductId,
+  defaultSourceWarehouseId,
+  onCreated,
 }) => {
   const dispatch = useAppDispatch();
-  const { warehouses } = useAppSelector((s) => s.scope);
+  const { shops, warehouses, activeShopId } = useAppSelector((s) => s.scope);
   const user = useAppSelector((s) => s.auth.user);
 
-  const [selectedProductId, setSelectedProductId] = useState<string>(
-    defaultProductId || products[0]?.id || ''
+  const activeWarehouses = useMemo(
+    () => warehouses.filter((w) => w.status === 'ACTIVE'),
+    [warehouses],
   );
 
-  const activeWarehouses = warehouses.filter((w) => w.status === 'ACTIVE');
-  const [fromWhId, setFromWhId] = useState<string>(
-    defaultSourceWarehouseId || activeWarehouses[0]?.id || ''
-  );
-  const [toWhId, setToWhId] = useState<string>(
-    activeWarehouses.find((w) => w.id !== fromWhId)?.id || activeWarehouses[1]?.id || ''
-  );
-  const [quantity, setQuantity] = useState<number>(1);
+  const initialFromWh =
+    (defaultSourceWarehouseId && defaultSourceWarehouseId !== 'all'
+      ? defaultSourceWarehouseId
+      : '') ||
+    activeWarehouses[0]?.id ||
+    warehouses[0]?.id ||
+    '';
+  const initialToWh =
+    activeWarehouses.find((w) => w.id !== initialFromWh)?.id ||
+    warehouses.find((w) => w.id !== initialFromWh)?.id ||
+    '';
+
+  const [fromWhId, setFromWhId] = useState<string>(initialFromWh);
+  const [toWhId, setToWhId] = useState<string>(initialToWh);
   const [reason, setReason] = useState<string>('');
+  const [note, setNote] = useState<string>('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const selectedProduct = products.find((p) => p.id === selectedProductId) || products[0];
+  const buildRow = (prod?: Product): TransferLineRow => ({
+    rowId: `tr-row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    productId: prod?.id || '',
+    sku: prod?.sku || '',
+    productName: prod?.name || '',
+    quantity: 1,
+    note: '',
+  });
 
-  // Helper to get stock of product in a warehouse
+  const initialProduct =
+    products.find((p) => p.id === defaultProductId) || products[0];
+
+  const [rows, setRows] = useState<TransferLineRow[]>(() => [buildRow(initialProduct)]);
+
   const getWhStock = (p: Product | undefined, whId: string): number => {
     if (!p) return 0;
     if (p.warehouseStock && typeof p.warehouseStock[whId] === 'number') {
       return p.warehouseStock[whId];
     }
-    // Fallback ratio
     if (whId === 'wh-a1') return Math.round(p.stock * 0.5);
     if (whId === 'wh-a2') return Math.round(p.stock * 0.3);
-    if (whId === 'wh-b1') return Math.max(0, p.stock - Math.round(p.stock * 0.5) - Math.round(p.stock * 0.3));
+    if (whId === 'wh-b1') {
+      return Math.max(0, p.stock - Math.round(p.stock * 0.5) - Math.round(p.stock * 0.3));
+    }
     return Math.max(0, Math.round(p.stock / Math.max(1, activeWarehouses.length)));
   };
 
-  const availableInSource = getWhStock(selectedProduct, fromWhId);
+  const handleProductSelect = (rowId: string, productId: string) => {
+    const prod = products.find((p) => p.id === productId);
+    setRows((prev) =>
+      prev.map((r) =>
+        r.rowId === rowId
+          ? {
+              ...r,
+              productId,
+              sku: prod?.sku || r.sku,
+              productName: prod?.name || r.productName,
+              quantity: 1,
+            }
+          : r,
+      ),
+    );
+  };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleAddRow = () => {
+    const usedIds = new Set(rows.map((r) => r.productId));
+    const nextProd = products.find((p) => !usedIds.has(p.id)) || products[0];
+    setRows((prev) => [...prev, buildRow(nextProd)]);
+  };
+
+  const handleRemoveRow = (rowId: string) => {
+    if (rows.length <= 1) return;
+    setRows((prev) => prev.filter((r) => r.rowId !== rowId));
+  };
+
+  const totalQty = rows.reduce((sum, r) => sum + Math.max(0, Number(r.quantity) || 0), 0);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProduct) return;
-
+    if (!fromWhId || !toWhId) {
+      dispatch(showErrorToast('Vui lòng chọn đầy đủ kho xuất và kho nhập.'));
+      return;
+    }
     if (fromWhId === toWhId) {
-      dispatch(showErrorToast('Kho xuất và kho nhập phải khác nhau'));
+      dispatch(showErrorToast('Kho xuất và kho nhập phải khác nhau.'));
       return;
     }
 
-    if (quantity <= 0) {
-      dispatch(showErrorToast('Số lượng chuyển kho phải lớn hơn 0'));
-      return;
-    }
-
-    if (quantity > availableInSource) {
-      dispatch(showErrorToast(`Kho xuất chỉ còn ${availableInSource} sản phẩm, không đủ để chuyển`));
+    const validRows = rows.filter((r) => (r.sku.trim() || r.productId.trim()) && r.quantity > 0);
+    if (validRows.length === 0) {
+      dispatch(showErrorToast('Vui lòng chọn ít nhất 1 sản phẩm có số lượng > 0.'));
       return;
     }
 
     const sourceWh = warehouses.find((w) => w.id === fromWhId);
     const destWh = warehouses.find((w) => w.id === toWhId);
+    const resolvedShopId =
+      sourceWh?.shopId ||
+      (activeShopId !== 'all' ? activeShopId : shops[0]?.id) ||
+      '';
 
-    dispatch(
-      transferStockBetweenWarehouses({
-        productId: selectedProduct.id,
+    setIsSubmitting(true);
+    let createdTransfer: StockTransfer | null = null;
+    let apiSynced = false;
+
+    try {
+      createdTransfer = await WarehouseService.createStockTransfer({
+        shopId: resolvedShopId,
         fromWarehouseId: fromWhId,
-        fromWarehouseName: sourceWh?.name || fromWhId,
         toWarehouseId: toWhId,
-        toWarehouseName: destWh?.name || toWhId,
-        quantity,
-        reason: reason.trim() || `Điều chuyển hàng từ ${sourceWh?.code} sang ${destWh?.code}`,
-        staffName: user?.userName || 'Warehouse Manager',
-      })
-    );
+        items: validRows.map((r) => ({
+          productId: r.productId || undefined,
+          sku: r.sku.trim() || undefined,
+          productName: r.productName.trim() || undefined,
+          quantity: Number(r.quantity),
+          note: r.note.trim() || undefined,
+        })),
+        reason:
+          reason.trim() ||
+          `Điều chuyển hàng từ ${sourceWh?.code || fromWhId} sang ${destWh?.code || toWhId}`,
+        note: note.trim() || undefined,
+      });
+      apiSynced = true;
+    } catch (err) {
+      dispatch(
+        showErrorToast(
+          `API điều chuyển kho chưa phản hồi (${getApiErrorMessage(err)}). Đã lưu tạm vào dữ liệu cục bộ.`,
+        ),
+      );
+    }
 
-    dispatch(
-      showToast(
-        `Đã tạo phiếu điều chuyển ${quantity} x [${selectedProduct.sku}] từ ${sourceWh?.code} sang ${destWh?.code} thành công!`
-      )
-    );
+    // Sync local Redux inventory state for matched products
+    for (const r of validRows) {
+      if (!r.productId) continue;
+      dispatch(
+        transferStockBetweenWarehouses({
+          productId: r.productId,
+          fromWarehouseId: fromWhId,
+          fromWarehouseName: sourceWh?.name || fromWhId,
+          toWarehouseId: toWhId,
+          toWarehouseName: destWh?.name || toWhId,
+          quantity: Number(r.quantity),
+          reason:
+            reason.trim() ||
+            `Điều chuyển hàng từ ${sourceWh?.code || fromWhId} sang ${destWh?.code || toWhId}`,
+          staffName: user?.userName || 'Warehouse Manager',
+        }),
+      );
+    }
+
+    if (apiSynced) {
+      dispatch(
+        showToast(
+          `Đã tạo phiếu điều chuyển${createdTransfer?.code ? ` ${createdTransfer.code}` : ''} (${totalQty} đơn vị) từ ${sourceWh?.code} sang ${destWh?.code}!`,
+        ),
+      );
+    }
+
+    setIsSubmitting(false);
+    onCreated?.(createdTransfer);
     onClose();
   };
 
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
       title="Tạo Phiếu Điều Chuyển Kho (Stock Transfer)"
-      description="Luân chuyển hàng hóa giữa các kho hàng trong chuỗi để cân bằng tồn kho hoặc đáp ứng đơn hàng."
-      maxWidth="lg"
+      description="Luân chuyển một hoặc nhiều SKU giữa các kho hàng (POST /transfers) theo quy trình PENDING → IN_TRANSIT → COMPLETED."
+      maxWidth="2xl"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Select Product */}
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-            Chọn Sản phẩm cần chuyển *
-          </label>
-          <select
-            value={selectedProductId}
-            onChange={(e) => {
-              setSelectedProductId(e.target.value);
-              setQuantity(1);
-            }}
-            className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-indigo-500 text-slate-900 dark:text-white"
-          >
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} [{p.sku}] — Tổng tồn: {p.stock}
-              </option>
-            ))}
-          </select>
-        </div>
-
+      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
         {/* Source & Dest Warehouse */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
-              <span>Kho xuất hàng *</span>
-              <span className="text-[11px] font-normal text-slate-500">
-                Khả dụng: <strong className="text-emerald-600 dark:text-emerald-400">{availableInSource}</strong>
-              </span>
+            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Kho xuất hàng (Source) *
             </label>
             <select
               value={fromWhId}
@@ -151,105 +254,202 @@ export const StockTransferModal: React.FC<StockTransferModalProps> = ({
                   if (alt) setToWhId(alt.id);
                 }
               }}
-              className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-indigo-500 text-slate-900 dark:text-white"
+              className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-indigo-500 text-slate-900 dark:text-white"
             >
               {activeWarehouses.map((w) => (
                 <option key={w.id} value={w.id}>
-                  {w.code} - {w.name}
+                  [{w.code}] {w.name}
                 </option>
               ))}
             </select>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
-              <span>Kho nhập hàng *</span>
-              <span className="text-[11px] font-normal text-slate-500">
-                Hiện có: <strong className="text-indigo-600 dark:text-indigo-400">{getWhStock(selectedProduct, toWhId)}</strong>
-              </span>
+            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Kho nhận hàng (Destination) *
             </label>
             <select
               value={toWhId}
               onChange={(e) => setToWhId(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-indigo-500 text-slate-900 dark:text-white"
+              className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-indigo-500 text-slate-900 dark:text-white"
             >
               {activeWarehouses
                 .filter((w) => w.id !== fromWhId)
                 .map((w) => (
                   <option key={w.id} value={w.id}>
-                    {w.code} - {w.name}
+                    [{w.code}] {w.name}
                   </option>
                 ))}
             </select>
           </div>
         </div>
 
-        {/* Quantity */}
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Số lượng chuyển *
+        {/* Multi-SKU Transfer Rows */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <label className="font-bold text-slate-800 dark:text-slate-200">
+              Danh sách sản phẩm điều chuyển ({rows.length})
             </label>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={1}
-                max={availableInSource}
-                value={quantity}
-                onChange={(e) => setQuantity(Number(e.target.value) || 0)}
-                className="w-full px-3 py-2 text-xs font-mono font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-indigo-500 text-slate-900 dark:text-white"
-              />
-              <button
-                type="button"
-                onClick={() => setQuantity(availableInSource)}
-                className="px-2.5 py-2 text-xs rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-              >
-                Max
-              </button>
-            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              leftIcon={<Icons.Plus size={13} />}
+              onClick={handleAddRow}
+            >
+              Thêm SKU
+            </Button>
           </div>
 
+          <div className="space-y-2 max-h-60 overflow-y-auto custom-scrollbar pr-1">
+            {rows.map((row, idx) => {
+              const matchedProd = products.find((p) => p.id === row.productId);
+              const available = getWhStock(matchedProd, fromWhId);
+              return (
+                <div
+                  key={row.rowId}
+                  className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700 space-y-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 h-5 rounded bg-slate-200 dark:bg-slate-700 text-[10px] font-bold flex items-center justify-center shrink-0">
+                      {idx + 1}
+                    </span>
+                    <select
+                      value={row.productId}
+                      onChange={(e) => handleProductSelect(row.rowId, e.target.value)}
+                      className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg outline-none focus:border-indigo-500 text-slate-900 dark:text-white"
+                    >
+                      <option value="">-- Chọn sản phẩm hoặc nhập SKU --</option>
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          [{p.sku}] {p.name} — Kho xuất: {getWhStock(p, fromWhId)}
+                        </option>
+                      ))}
+                    </select>
+                    {rows.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveRow(row.rowId)}
+                        className="p-1.5 rounded-lg text-rose-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                      >
+                        <Icons.Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <span className="block text-[10px] text-slate-400 mb-0.5">Mã SKU *</span>
+                      <input
+                        type="text"
+                        required
+                        value={row.sku}
+                        onChange={(e) =>
+                          setRows((prev) =>
+                            prev.map((r) =>
+                              r.rowId === row.rowId ? { ...r, sku: e.target.value } : r,
+                            ),
+                          )
+                        }
+                        className="w-full px-2.5 py-1.5 font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg outline-none"
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-slate-400 mb-0.5">
+                        SL Chuyển * {matchedProd ? `(Khả dụng: ${available})` : ''}
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={row.quantity}
+                        onChange={(e) =>
+                          setRows((prev) =>
+                            prev.map((r) =>
+                              r.rowId === row.rowId
+                                ? { ...r, quantity: Math.max(1, Number(e.target.value) || 1) }
+                                : r,
+                            ),
+                          )
+                        }
+                        className="w-full px-2.5 py-1.5 font-mono font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg outline-none"
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-slate-400 mb-0.5">Ghi chú dòng</span>
+                      <input
+                        type="text"
+                        value={row.note}
+                        onChange={(e) =>
+                          setRows((prev) =>
+                            prev.map((r) =>
+                              r.rowId === row.rowId ? { ...r, note: e.target.value } : r,
+                            ),
+                          )
+                        }
+                        placeholder="Đóng thùng..."
+                        className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Reason & Note */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Người thực hiện
+            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Lý do điều chuyển
             </label>
             <input
               type="text"
-              disabled
-              value={user?.userName || 'Warehouse Manager'}
-              className="w-full px-3 py-2 text-xs bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-500 cursor-not-allowed"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="VD: Bù hàng cho chi nhánh Cầu Giấy"
+              className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-indigo-500 text-slate-900 dark:text-white"
+            />
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              Ghi chú vận chuyển
+            </label>
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="VD: Giao trước 17h, xe tải nội bộ..."
+              className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-indigo-500 text-slate-900 dark:text-white"
             />
           </div>
         </div>
 
-        {/* Reason / Notes */}
-        <div>
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-            Lý do / Ghi chú điều chuyển
-          </label>
-          <input
-            type="text"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="VD: Điều chuyển bù kho Cầu Giấy phục vụ flash sale cuối tuần"
-            className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none focus:border-indigo-500 text-slate-900 dark:text-white"
-          />
-        </div>
-
         {/* Footer */}
-        <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100 dark:border-slate-800">
-          <Button type="button" variant="outline" size="sm" onClick={onClose}>
-            Hủy
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            disabled={availableInSource <= 0 || quantity <= 0}
-            leftIcon={<Icons.Boxes size={16} />}
-          >
-            Xác nhận Chuyển Kho
-          </Button>
+        <div className="pt-3 flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="text-slate-500">
+            Tổng chuyển:{' '}
+            <strong className="text-indigo-600 dark:text-indigo-400 font-mono">
+              {totalQty} đơn vị
+            </strong>{' '}
+            ({rows.length} SKU)
+          </div>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={onClose}>
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              isLoading={isSubmitting}
+              disabled={totalQty <= 0 || fromWhId === toWhId}
+              leftIcon={<Icons.Boxes size={15} />}
+            >
+              Tạo Phiếu Chuyển Kho
+            </Button>
+          </div>
         </div>
       </form>
     </Modal>

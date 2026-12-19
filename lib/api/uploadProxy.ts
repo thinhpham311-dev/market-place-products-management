@@ -231,3 +231,233 @@ export async function proxyUploadEndpoint(
     );
   }
 }
+
+function extractPublicIdFromUrl(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/\/(?:image|video|raw)\/upload\/(?:[^/]+\/)*v\d+\/(.+?)(?:\.[a-zA-Z0-9]{2,5})?(?:\?.*)?$/i);
+  if (match?.[1]) return decodeURIComponent(match[1]);
+  const noVersionMatch = trimmed.match(/\/(?:image|video|raw)\/upload\/(.+?)(?:\.[a-zA-Z0-9]{2,5})?(?:\?.*)?$/i);
+  if (noVersionMatch?.[1]) return decodeURIComponent(noVersionMatch[1]);
+  return trimmed;
+}
+
+function isUpstreamErrorBody(data: unknown): boolean {
+  if (!isRecord(data)) return false;
+  if (data.status === "error" || data.status === "fail") return true;
+  const code = Number(
+    data.code ??
+      data.statusCode ??
+      (typeof data.status === "number" ? data.status : 0),
+  );
+  return code >= 400;
+}
+
+export async function proxyDeleteUploadAsset(
+  req: Request,
+  upstreamPath = "/v1/api/upload/image",
+): Promise<Response> {
+  try {
+    const upstreamBase = getUpstreamBaseUrl();
+    if (!upstreamBase) return createMisconfiguredResponse();
+
+    const { queryObj } = parseSearchParamsObject(req.url);
+    const body = await safeParseJsonBody(req);
+
+    const rawPublicId =
+      body.public_id ??
+      body.publicId ??
+      queryObj.public_id ??
+      queryObj.publicId ??
+      body.id ??
+      queryObj.id ??
+      body.asset_id ??
+      queryObj.asset_id ??
+      "";
+    const rawUrl =
+      typeof body.url === "string"
+        ? body.url
+        : typeof body.secure_url === "string"
+          ? body.secure_url
+          : typeof queryObj.url === "string"
+            ? queryObj.url
+            : "";
+
+    let publicId = String(rawPublicId || "").trim();
+    if (!publicId && rawUrl) {
+      publicId = extractPublicIdFromUrl(rawUrl);
+    } else if (publicId.startsWith("http://") || publicId.startsWith("https://")) {
+      publicId = extractPublicIdFromUrl(publicId);
+    }
+
+    if (!publicId) {
+      return NextResponse.json(
+        { message: "Thiếu public_id của hình ảnh cần xóa." },
+        { status: 400 },
+      );
+    }
+
+    const resourceType =
+      typeof body.resource_type === "string" && body.resource_type.trim()
+        ? body.resource_type.trim()
+        : typeof queryObj.resource_type === "string" && queryObj.resource_type.trim()
+          ? queryObj.resource_type.trim()
+          : "image";
+
+    const { headers: initialHeaders, cleanAuthorization, apiKey } =
+      buildUpstreamHeaderDetails(req, { includeDefaultClientId: false });
+
+    const apiKeyOnlyHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+      [REQUEST_HEADER_API_KEY]: apiKey,
+    };
+
+    const upstreamUrl = `${upstreamBase}${upstreamPath}`;
+
+    // Strict-schema-friendly payload/query variants against DELETE /v1/api/upload/image
+    const requestVariants: Array<{
+      params: Record<string, string>;
+      data: Record<string, unknown>;
+    }> = [
+      {
+        params: { public_id: publicId },
+        data: { public_id: publicId },
+      },
+      {
+        params: { publicId },
+        data: { publicId },
+      },
+      {
+        params: { public_id: publicId, resource_type: resourceType },
+        data: { public_id: publicId, resource_type: resourceType },
+      },
+      ...(rawUrl
+        ? [
+            {
+              params: { url: rawUrl },
+              data: { url: rawUrl },
+            },
+          ]
+        : []),
+      {
+        params: { public_id: publicId, publicId, resource_type: resourceType },
+        data: {
+          public_id: publicId,
+          publicId,
+          resource_type: resourceType,
+          ...(rawUrl ? { url: rawUrl, secure_url: rawUrl } : {}),
+        },
+      },
+    ];
+
+    let lastError: unknown = null;
+    let sawAuthError = false;
+
+    const tryDeleteWithHeaders = async (
+      headersToUse: Record<string, string>,
+    ): Promise<unknown | null> => {
+      for (const variant of requestVariants) {
+        try {
+          const { data } = await axios.delete(upstreamUrl, {
+            params: variant.params,
+            data: variant.data,
+            headers: headersToUse,
+            timeout: UPSTREAM_TIMEOUT_MS,
+          });
+          if (!isUpstreamErrorBody(data)) {
+            return (
+              data ?? {
+                status: 200,
+                message: "Xóa hình ảnh thành công",
+                metadata: { public_id: publicId },
+              }
+            );
+          }
+          lastError = new Error(
+            (isRecord(data) && typeof data.message === "string" && data.message) ||
+              "Upstream returned error payload",
+          );
+        } catch (err: unknown) {
+          lastError = err;
+          const status = getHttpErrorStatus(err);
+          if (status === 401 || status === 403) {
+            sawAuthError = true;
+            return null;
+          }
+          if (status === 400 || status === 422) {
+            // Try next body/query key variant (e.g. public_id vs publicId vs url)
+            continue;
+          }
+          return null;
+        }
+      }
+      return null;
+    };
+
+    // 1. Primary attempt with user's auth headers (or api-key only)
+    const primaryHeaders = cleanAuthorization ? initialHeaders : apiKeyOnlyHeaders;
+    const primaryData = await tryDeleteWithHeaders(primaryHeaders);
+    if (primaryData !== null) {
+      return NextResponse.json(primaryData);
+    }
+
+    // 2. Fallback header variants (api-key only, Bearer token, admin auth)
+    const retryHeaderVariants: Array<Record<string, string>> = [];
+    if (cleanAuthorization) {
+      retryHeaderVariants.push(apiKeyOnlyHeaders);
+      retryHeaderVariants.push({
+        ...initialHeaders,
+        authorization: `Bearer ${cleanAuthorization}`,
+      });
+    }
+
+    const adminAuth = await getUpstreamAdminAuth(sawAuthError || !cleanAuthorization);
+    if (adminAuth) {
+      const adminHeaders = buildAdminHeaders(apiKey, adminAuth);
+      retryHeaderVariants.push(adminHeaders, {
+        ...adminHeaders,
+        authorization: `Bearer ${adminAuth.accessToken}`,
+      });
+    }
+
+    for (const headersToTry of retryHeaderVariants) {
+      const retryData = await tryDeleteWithHeaders(headersToTry);
+      if (retryData !== null) {
+        return NextResponse.json(retryData);
+      }
+    }
+
+    const normalized = handleAxiosError(lastError);
+    const detail = extractRawUpstreamDetail(lastError);
+    return NextResponse.json(
+      {
+        message: normalized.message,
+        rawMessage: detail.rawMessage,
+        upstreamPath,
+        upstreamStatus: detail.status,
+        errors: normalized.errors ?? {
+          upstreamPath,
+          upstreamStatus: detail.status,
+          rawMessage: detail.rawMessage,
+        },
+      },
+      { status: normalized.status },
+    );
+  } catch (error: unknown) {
+    const normalized = handleAxiosError(error);
+    const detail = extractRawUpstreamDetail(error);
+    return NextResponse.json(
+      {
+        message: normalized.message,
+        rawMessage: detail.rawMessage,
+        upstreamPath,
+        upstreamStatus: detail.status,
+        errors: normalized.errors ?? {
+          upstreamPath,
+          upstreamStatus: detail.status,
+          rawMessage: detail.rawMessage,
+        },
+      },
+      { status: normalized.status },
+    );
+  }
+}

@@ -219,6 +219,35 @@ const scopeSlice = createSlice({
       persistState(state);
     },
 
+    upsertWarehouse(state, action: PayloadAction<IWarehouse>) {
+      const wh = action.payload;
+      const idx = state.warehouses.findIndex((w) => w.id === wh.id);
+      if (idx !== -1) {
+        state.warehouses[idx] = { ...state.warehouses[idx], ...wh };
+      } else {
+        state.warehouses.push(wh);
+      }
+      const parentShop = state.shops.find((s) => s.id === wh.shopId);
+      if (parentShop && !parentShop.warehouseIds.includes(wh.id)) {
+        parentShop.warehouseIds.push(wh.id);
+      }
+      persistState(state);
+    },
+
+    syncShopWarehouses(
+      state,
+      action: PayloadAction<{ shopId: string; warehouses: IWarehouse[] }>
+    ) {
+      const { shopId, warehouses } = action.payload;
+      const otherWarehouses = state.warehouses.filter((w) => w.shopId !== shopId);
+      state.warehouses = [...otherWarehouses, ...warehouses];
+      const parentShop = state.shops.find((s) => s.id === shopId);
+      if (parentShop) {
+        parentShop.warehouseIds = warehouses.map((w) => w.id);
+      }
+      persistState(state);
+    },
+
     resetToDefaultScope(state) {
       state.shops = INITIAL_SHOPS;
       state.warehouses = INITIAL_WAREHOUSES;
@@ -239,6 +268,8 @@ export const {
   addWarehouse,
   updateWarehouse,
   deleteWarehouse,
+  upsertWarehouse,
+  syncShopWarehouses,
   resetToDefaultScope,
 } = scopeSlice.actions;
 
