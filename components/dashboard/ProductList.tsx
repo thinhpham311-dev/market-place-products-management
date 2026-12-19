@@ -18,6 +18,7 @@ import { ProductTableView } from './product-list/ProductTableView';
 import { ProductGridView } from './product-list/ProductGridView';
 import { ProductPagination } from './product-list/ProductPagination';
 import { ProductEmptyState } from './product-list/ProductEmptyState';
+import { ProductListSkeleton } from './product-list/ProductListSkeleton';
 
 const VALID_STATUS_TABS: (ProductStatus | 'all')[] = [
   'all',
@@ -27,12 +28,32 @@ const VALID_STATUS_TABS: (ProductStatus | 'all')[] = [
   'archived',
 ];
 
+export interface ServerPaginationConfig {
+  currentPage: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+  hasNextPage?: boolean;
+  isLoading?: boolean;
+  statusCounts?: {
+    all: number;
+    active: number;
+    out_of_stock: number;
+    draft: number;
+    archived: number;
+  };
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
+}
+
 interface ProductListProps {
   products: Product[];
   categories: ProductCategory[];
   searchQuery: string;
+  isLoading?: boolean;
   publishingIds?: Record<string, boolean>;
   unpublishingIds?: Record<string, boolean>;
+  serverPagination?: ServerPaginationConfig;
   onSelectProduct: (product: Product) => void;
   onEditProduct: (product: Product) => void;
   onDeleteProduct: (id: string) => void;
@@ -52,8 +73,10 @@ export const ProductList: React.FC<ProductListProps> = ({
   products,
   categories,
   searchQuery,
+  isLoading = false,
   publishingIds = {},
   unpublishingIds = {},
+  serverPagination,
   onSelectProduct,
   onEditProduct,
   onDeleteProduct,
@@ -113,22 +136,57 @@ export const ProductList: React.FC<ProductListProps> = ({
     }
   }, [searchParams, updateUrlParams]);
 
-  const setFilterStatus = (status: ProductStatus | 'all') => updateUrlParams({ tab: status });
+  const pageResetParam: Record<string, string | null> = serverPagination
+    ? { page: '1' }
+    : {};
+
+  const setFilterStatus = (status: ProductStatus | 'all') =>
+    updateUrlParams({ tab: status, ...pageResetParam });
   const setViewMode = (mode: 'table' | 'grid') =>
     updateUrlParams({ view: mode === 'table' ? null : mode });
   const setFilterCategory = (cat: string) =>
-    updateUrlParams({ category: cat === 'all' ? null : cat });
+    updateUrlParams({ category: cat === 'all' ? null : cat, ...pageResetParam });
   const setFilterStockStatus = (stock: 'all' | 'in_stock' | 'low_stock' | 'out_of_stock') =>
-    updateUrlParams({ stock: stock === 'all' ? null : stock });
+    updateUrlParams({ stock: stock === 'all' ? null : stock, ...pageResetParam });
   const setSortBy = (sort: ProductFilterState['sortBy']) =>
-    updateUrlParams({ sort: sort === 'created' ? null : sort });
+    updateUrlParams({ sort: sort === 'created' ? null : sort, ...pageResetParam });
 
   // Selected product IDs for bulk actions
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
-  // Pagination
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(10);
+  // Local pagination (used when serverPagination is not provided)
+  const [localPage, setLocalPage] = useState<number>(1);
+  const [localPageSize, setLocalPageSize] = useState<number>(10);
+
+  const currentPage = serverPagination ? serverPagination.currentPage : localPage;
+  const pageSize = serverPagination ? serverPagination.pageSize : localPageSize;
+
+  const handleSetCurrentPage: React.Dispatch<React.SetStateAction<number>> = useCallback(
+    (updater) => {
+      if (serverPagination) {
+        const nextPage =
+          typeof updater === 'function'
+            ? updater(serverPagination.currentPage)
+            : updater;
+        serverPagination.onPageChange(Math.max(1, nextPage));
+      } else {
+        setLocalPage(updater);
+      }
+    },
+    [serverPagination]
+  );
+
+  const handleSetPageSize = useCallback(
+    (nextSize: number) => {
+      if (serverPagination) {
+        serverPagination.onPageSizeChange(nextSize);
+      } else {
+        setLocalPageSize(nextSize);
+        setLocalPage(1);
+      }
+    },
+    [serverPagination]
+  );
 
   // Category keys for hierarchically matching products in selected category & its subcategories
   const selectedCategoryKeys = useMemo(() => {
@@ -192,7 +250,9 @@ export const ProductList: React.FC<ProductListProps> = ({
           return false;
         }
 
-        if (filterStatus !== 'all' && p.status !== filterStatus) {
+        if (filterStatus === 'out_of_stock') {
+          if (p.status !== 'out_of_stock' && p.stock > 0) return false;
+        } else if (filterStatus !== 'all' && p.status !== filterStatus) {
           return false;
         }
 
@@ -223,12 +283,22 @@ export const ProductList: React.FC<ProductListProps> = ({
     dispatch(showToast('Đã cập nhật thứ tự ưu tiên của sản phẩm!'));
   };
 
-  // Paginated slice
-  const totalPages = Math.ceil(filteredProducts.length / pageSize) || 1;
+  // Paginated slice (skip slicing when backend already paginated the current page)
+  const totalPages = serverPagination
+    ? Math.max(1, serverPagination.totalPages)
+    : Math.ceil(filteredProducts.length / pageSize) || 1;
+
   const paginatedProducts = useMemo(() => {
+    if (serverPagination) {
+      return filteredProducts;
+    }
     const start = (currentPage - 1) * pageSize;
     return filteredProducts.slice(start, start + pageSize);
-  }, [filteredProducts, currentPage, pageSize]);
+  }, [filteredProducts, currentPage, pageSize, serverPagination]);
+
+  const effectiveTotalItems = serverPagination
+    ? Math.max(serverPagination.totalItems, filteredProducts.length)
+    : filteredProducts.length;
 
   // Bulk Selection Handlers
   const handleSelectAll = (checked: boolean) => {
@@ -257,8 +327,11 @@ export const ProductList: React.FC<ProductListProps> = ({
     );
   }, [products, selectedIds]);
 
-  // Status counters for tab filters
+  // Status counters for tab filters (prefer true global server counts when serverPagination is active)
   const statusCounts = useMemo(() => {
+    if (serverPagination?.statusCounts) {
+      return serverPagination.statusCounts;
+    }
     return {
       all: products.length,
       active: products.filter((p) => p.status === 'active').length,
@@ -266,7 +339,9 @@ export const ProductList: React.FC<ProductListProps> = ({
       draft: products.filter((p) => p.status === 'draft').length,
       archived: products.filter((p) => p.status === 'archived').length,
     };
-  }, [products]);
+  }, [products, serverPagination]);
+
+  const isWaiting = Boolean(isLoading || serverPagination?.isLoading);
 
   return (
     <div className="space-y-4">
@@ -284,18 +359,27 @@ export const ProductList: React.FC<ProductListProps> = ({
         setFilterStockStatus={setFilterStockStatus}
         sortBy={sortBy}
         setSortBy={setSortBy}
-        onResetPage={() => setCurrentPage(1)}
+        onResetPage={() => {
+          if (!serverPagination) {
+            setLocalPage(1);
+          }
+        }}
         onResetFilters={() => {
-          updateUrlParams({ tab: 'all', category: null, stock: null, sort: null });
-          setCurrentPage(1);
+          updateUrlParams({ tab: 'all', category: null, stock: null, sort: null, ...pageResetParam });
+          if (!serverPagination) setLocalPage(1);
         }}
       />
 
-      {paginatedProducts.length === 0 ? (
+      {isWaiting ? (
+        <ProductListSkeleton
+          viewMode={viewMode}
+          count={Math.min(Math.max(pageSize, 5), 10)}
+        />
+      ) : paginatedProducts.length === 0 ? (
         <ProductEmptyState
           onClearFilters={() => {
-            updateUrlParams({ tab: 'all', category: null, stock: null });
-            setCurrentPage(1);
+            updateUrlParams({ tab: 'all', category: null, stock: null, ...pageResetParam });
+            if (!serverPagination) setLocalPage(1);
           }}
           onOpenCreateProduct={onOpenCreateProduct}
         />
@@ -335,12 +419,14 @@ export const ProductList: React.FC<ProductListProps> = ({
       )}
 
       <ProductPagination
-        totalItems={filteredProducts.length}
+        totalItems={effectiveTotalItems}
         pageSize={pageSize}
-        setPageSize={setPageSize}
+        setPageSize={handleSetPageSize}
         currentPage={currentPage}
-        setCurrentPage={setCurrentPage}
+        setCurrentPage={handleSetCurrentPage}
         totalPages={totalPages}
+        hasNextPage={serverPagination?.hasNextPage}
+        isLoading={isWaiting}
       />
 
       <BulkActionToolbar

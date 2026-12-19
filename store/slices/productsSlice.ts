@@ -66,6 +66,53 @@ function isProductPublishedByOverride(
 }
 
 
+function isFallbackPlaceholderImage(url?: string): boolean {
+  if (!url || typeof url !== 'string') return true;
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  return (
+    trimmed === 'product_thumb' ||
+    trimmed.includes('Image-not-found') ||
+    trimmed.includes('images.unsplash.com/photo-1523275335684')
+  );
+}
+
+function mergePreservedMedia(incoming: Product, existingItems: Product[]): Product {
+  const matched = existingItems.find(
+    (item) =>
+      item.id === incoming.id ||
+      (Boolean(incoming.product_id) && matchesProductId(item, incoming.product_id!)) ||
+      (Boolean(incoming.spu_id) && matchesProductId(item, incoming.spu_id!))
+  );
+  if (!matched) return incoming;
+
+  const incomingThumbIsFallback = isFallbackPlaceholderImage(incoming.thumbnail);
+  const existingThumbIsReal = !isFallbackPlaceholderImage(matched.thumbnail);
+  const nextThumb =
+    incomingThumbIsFallback && existingThumbIsReal
+      ? matched.thumbnail
+      : incoming.thumbnail;
+
+  const incomingRealImages = (incoming.images || []).filter(
+    (u) => !isFallbackPlaceholderImage(u)
+  );
+  const existingRealImages = (matched.images || []).filter(
+    (u) => !isFallbackPlaceholderImage(u)
+  );
+  const nextImages =
+    incomingRealImages.length >= existingRealImages.length && incomingRealImages.length > 0
+      ? incoming.images
+      : existingRealImages.length > 0
+        ? Array.from(new Set([nextThumb, ...existingRealImages].filter(Boolean)))
+        : incoming.images;
+
+  return {
+    ...incoming,
+    thumbnail: nextThumb,
+    images: nextImages,
+  };
+}
+
 function sanitizeProduct(p: Product): Product {
   const safeName = safeExtractString(p.name, 'Sản phẩm');
   const safeCategory = safeExtractString(p.category, 'Chưa phân loại');
@@ -311,6 +358,12 @@ const productsSlice = createSlice({
       if (publishMode === 'instant') {
         product.status = 'active';
         product.publishedAt = now;
+        if (Array.isArray(product.tags)) {
+          product.tags = product.tags.filter((t) => t !== 'draft');
+          if (!product.tags.includes('published')) {
+            product.tags.push('published');
+          }
+        }
         recordPublishedOverride(state, product, true);
       } else {
         product.scheduledPublishAt = scheduledTime;
@@ -339,6 +392,12 @@ const productsSlice = createSlice({
         if (action.payload.some((id) => matchesProductId(p, id))) {
           p.status = 'active';
           p.publishedAt = now;
+          if (Array.isArray(p.tags)) {
+            p.tags = p.tags.filter((t) => t !== 'draft');
+            if (!p.tags.includes('published')) {
+              p.tags.push('published');
+            }
+          }
           recordPublishedOverride(state, p, true);
         }
       });
@@ -386,14 +445,43 @@ const productsSlice = createSlice({
       );
     },
 
+    // Sync all products fetched from /v1/api/product/spu/all/list
+    setAllProducts(state, action: PayloadAction<Product[]>) {
+      const overrides = state.publishedOverrides || {};
+      const nextItems = action.payload
+        .map(sanitizeProduct)
+        .map((p) => mergePreservedMedia(p, state.items))
+        .map((p) => {
+          if (isProductExplicitlyUnpublished(p, overrides)) {
+            return { ...p, status: 'draft' as ProductStatus };
+          }
+          if (isProductPublishedByOverride(p, overrides)) {
+            return { ...p, status: 'active' as ProductStatus };
+          }
+          return p;
+        });
+
+      const deduped = new Map<string, Product>();
+      for (const item of nextItems) {
+        const key = item.spu_id || item.id;
+        if (!deduped.has(key)) {
+          deduped.set(key, item);
+        }
+      }
+      state.items = Array.from(deduped.values());
+    },
+
     // Sync drafted products fetched from /v1/api/product/spu/drafted/list
     setDraftedProducts(state, action: PayloadAction<Product[]>) {
       const overrides = state.publishedOverrides || {};
-      const adjustedIncoming = action.payload.map(sanitizeProduct).map((p) =>
-        isProductPublishedByOverride(p, overrides)
-          ? { ...p, status: 'active' as ProductStatus }
-          : p
-      );
+      const adjustedIncoming = action.payload
+        .map(sanitizeProduct)
+        .map((p) => mergePreservedMedia(p, state.items))
+        .map((p) =>
+          isProductPublishedByOverride(p, overrides)
+            ? { ...p, status: 'active' as ProductStatus }
+            : p
+        );
       const incomingKeys = new Set<string>();
       adjustedIncoming.forEach((p) => {
         incomingKeys.add(p.id);
@@ -415,6 +503,7 @@ const productsSlice = createSlice({
       const overrides = state.publishedOverrides || {};
       const sanitizedIncoming = action.payload
         .map(sanitizeProduct)
+        .map((p) => mergePreservedMedia(p, state.items))
         .filter((p) => !isProductExplicitlyUnpublished(p, overrides));
       const incomingKeys = new Set<string>();
       sanitizedIncoming.forEach((p) => {
@@ -430,6 +519,24 @@ const productsSlice = createSlice({
           !(p.spu_id && incomingKeys.has(p.spu_id))
       );
       state.items = [...sanitizedIncoming, ...draftItems];
+    },
+
+    // Merge paginated products into Redux store without dropping previously loaded pages
+    mergeProducts(state, action: PayloadAction<Product[]>) {
+      for (const rawItem of action.payload) {
+        const sanitized = mergePreservedMedia(sanitizeProduct(rawItem), state.items);
+        const existingIdx = state.items.findIndex(
+          (p) =>
+            p.id === sanitized.id ||
+            (Boolean(sanitized.product_id) && matchesProductId(p, sanitized.product_id!)) ||
+            (Boolean(sanitized.spu_id) && matchesProductId(p, sanitized.spu_id!))
+        );
+        if (existingIdx !== -1) {
+          state.items[existingIdx] = sanitized;
+        } else {
+          state.items.push(sanitized);
+        }
+      }
     },
 
     // Drag and Drop reorder products by priority
@@ -489,8 +596,10 @@ export const {
   bulkUnpublish,
   bulkUpdateStatus,
   bulkDelete,
+  setAllProducts,
   setDraftedProducts,
   setPublishedProducts,
+  mergeProducts,
   reorderProducts,
 } = productsSlice.actions;
 

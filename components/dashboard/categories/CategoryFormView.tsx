@@ -8,6 +8,7 @@ import { safeExtractString, slugify } from '@/lib/utils/extract';
 import { Button } from '@/components/ui/Button';
 import { Icons } from '@/components/ui/Icons';
 import { ConfirmDeleteModal } from '@/components/ui/ConfirmDeleteModal';
+import { ImageUploadField } from '@/components/ui/ImageUploadField';
 
 export interface CategoryFormSubmitData {
   name: string;
@@ -287,31 +288,26 @@ const CategoryFormInner: React.FC<
           </button>
         </div>
 
-        <div>
-          <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-            Ảnh đại diện danh mục (<code className="text-[11px] text-indigo-600 dark:text-indigo-400">category_thumb</code>)
-          </label>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden shrink-0">
-              {image.trim() ? (
-                <img
-                  src={image.trim()}
-                  alt={name || 'Category thumbnail'}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <Icons.Layers size={18} className="text-slate-400" />
-              )}
-            </div>
-            <input
-              type="text"
-              value={image}
-              onChange={(e) => setImage(e.target.value)}
-              placeholder="https://res.cloudinary.com/..."
-              className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-900 dark:text-white outline-none focus:border-indigo-500"
-            />
-          </div>
-        </div>
+        <ImageUploadField
+          compact
+          inputType="text"
+          label={
+            <>
+              Ảnh đại diện danh mục (
+              <code className="text-[11px] text-indigo-600 dark:text-indigo-400">
+                category_thumb
+              </code>
+              )
+            </>
+          }
+          value={image}
+          onChange={setImage}
+          folderName="categories"
+          previewAlt={name || 'Category thumbnail'}
+          placeholder="https://res.cloudinary.com/..."
+          fallbackIcon={<Icons.Layers size={18} className="text-slate-400" />}
+          disabled={isBusy}
+        />
 
         <div>
           <div className="flex items-center justify-between mb-1">

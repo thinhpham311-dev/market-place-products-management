@@ -7,6 +7,7 @@ import { addProduct } from '@/store/slices/productsSlice';
 import { setCategories } from '@/store/slices/categoriesSlice';
 import { setActiveTab, showToast, showErrorToast } from '@/store/slices/uiSlice';
 import { getApiErrorMessage } from '@/lib/http/handleAxiosError';
+import { isRecord } from '@/lib/utils/extract';
 import {
   apiCreateSpu,
   buildCreateSpuPayload,
@@ -74,11 +75,29 @@ export default function NewProductPage() {
         safeExtractString(productData.brand || mappedFromApi?.brand, 'NovaShop').trim() ||
         'NovaShop';
 
+      const resolvedThumb =
+        spuPayload.product_thumb ||
+        mappedFromApi?.thumbnail ||
+        productData.thumbnail ||
+        '';
+      const resolvedImages =
+        mappedFromApi?.images && mappedFromApi.images.length > 1
+          ? mappedFromApi.images
+          : spuPayload.product_images && spuPayload.product_images.length > 0
+            ? spuPayload.product_images
+            : productData.images && productData.images.length > 0
+              ? productData.images
+              : resolvedThumb
+                ? [resolvedThumb]
+                : [];
+
       const newProduct: Product = {
         ...(productData as Product),
         ...(mappedFromApi || {}),
         id: mappedFromApi?.id || `prod-${Date.now()}`,
         name: resolvedName,
+        thumbnail: resolvedThumb,
+        images: resolvedImages,
         price: mappedFromApi?.price ?? Number(productData.price ?? 0),
         originalPrice: productData.originalPrice,
         costPrice: productData.costPrice ?? mappedFromApi?.costPrice ?? 0,
@@ -114,10 +133,19 @@ export default function NewProductPage() {
         newProduct.status === 'draft' ? '/products?tab=draft' : '/products?tab=all'
       );
     } catch (err: unknown) {
-      const errMessage = getApiErrorMessage(
+      let errMessage = getApiErrorMessage(
         err,
         'Không thể tạo sản phẩm qua API (/v1/api/product/spu/create). Vui lòng thử lại.'
       );
+      if (isRecord(err) && isRecord(err.errors)) {
+        const rawMsg =
+          typeof err.errors.rawMessage === 'string' ? err.errors.rawMessage.trim() : '';
+        const upStatus =
+          typeof err.errors.upstreamStatus === 'number' ? err.errors.upstreamStatus : undefined;
+        if (rawMsg) {
+          errMessage = upStatus ? `[HTTP ${upStatus}] ${rawMsg}` : rawMsg;
+        }
+      }
       dispatch(showErrorToast(errMessage));
       throw err;
     } finally {

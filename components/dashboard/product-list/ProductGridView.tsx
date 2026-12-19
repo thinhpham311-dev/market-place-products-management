@@ -4,10 +4,12 @@ import React, { useState } from 'react';
 import { Product } from '@/types/product';
 import { isProductPublished } from '@/services/ProductService';
 import { useTranslation } from '@/lib/i18n/useTranslation';
+import { useDragReorder } from '@/hooks/useDragReorder';
 import { Icons } from '@/components/ui/Icons';
 import { StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
+import { getProductImageCandidates, ProductThumbnail } from './ProductThumbnail';
 
 interface ProductGridViewProps {
   products: Product[];
@@ -37,43 +39,16 @@ export const ProductGridView: React.FC<ProductGridViewProps> = ({
   onReorder,
 }) => {
   const { t, tp, tc, formatCurrency, formatNumber } = useTranslation();
-  const [draggedId, setDraggedId] = useState<string | null>(null);
-  const [dragOverId, setDragOverId] = useState<string | null>(null);
-
-  const handleDragStart = (e: React.DragEvent, id: string) => {
-    e.dataTransfer.setData('text/plain', id);
-    e.dataTransfer.effectAllowed = 'move';
-    setDraggedId(id);
-  };
-
-  const handleDragOver = (e: React.DragEvent, id: string) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    if (draggedId && draggedId !== id && dragOverId !== id) {
-      setDragOverId(id);
-    }
-  };
-
-  const handleDragLeave = (id: string) => {
-    if (dragOverId === id) {
-      setDragOverId(null);
-    }
-  };
-
-  const handleDrop = (e: React.DragEvent, targetId: string) => {
-    e.preventDefault();
-    const sourceId = e.dataTransfer.getData('text/plain') || draggedId;
-    if (sourceId && targetId && sourceId !== targetId) {
-      onReorder?.(sourceId, targetId);
-    }
-    setDraggedId(null);
-    setDragOverId(null);
-  };
-
-  const handleDragEnd = () => {
-    setDraggedId(null);
-    setDragOverId(null);
-  };
+  const {
+    draggedId,
+    dragOverId,
+    handleDragStart,
+    handleDragOver,
+    handleDragLeave,
+    handleDrop,
+    handleDragEnd,
+  } = useDragReorder(onReorder);
+  const [activeImageById, setActiveImageById] = useState<Record<string, number>>({});
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
@@ -86,6 +61,8 @@ export const ProductGridView: React.FC<ProductGridViewProps> = ({
         const translatedName = tp(p.name);
         const isDraggingThis = draggedId === p.id;
         const isOverThis = dragOverId === p.id && draggedId !== p.id;
+        const imageCandidates = getProductImageCandidates(p.thumbnail, p.images);
+        const activeImgIdx = activeImageById[p.id] ?? 0;
 
         return (
           <div
@@ -104,14 +81,50 @@ export const ProductGridView: React.FC<ProductGridViewProps> = ({
             }`}
           >
             {/* Image & Badges */}
-            <div className="relative aspect-[4/3] sm:aspect-square bg-slate-100 dark:bg-slate-800 overflow-hidden">
-              <img
-                src={p.thumbnail}
+            <div
+              onClick={() => onSelectProduct(p)}
+              className="relative aspect-[4/3] sm:aspect-square bg-slate-100 dark:bg-slate-800 overflow-hidden cursor-pointer"
+            >
+              <ProductThumbnail
+                thumbnail={p.thumbnail}
+                images={p.images}
                 alt={translatedName}
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                activeIndex={activeImgIdx}
+                showCountBadge={imageCandidates.length > 1}
+                iconSize={28}
+                className="w-full h-full"
+                imgClassName="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
               />
+
+              {/* Multi-image dots switcher */}
+              {imageCandidates.length > 1 && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-full bg-slate-900/60 backdrop-blur-xs"
+                >
+                  {imageCandidates.slice(0, 5).map((_, imgIdx) => (
+                    <button
+                      key={imgIdx}
+                      type="button"
+                      onClick={() =>
+                        setActiveImageById((prev) => ({ ...prev, [p.id]: imgIdx }))
+                      }
+                      aria-label={`Xem ảnh ${imgIdx + 1}`}
+                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                        activeImgIdx === imgIdx
+                          ? 'w-4 bg-white'
+                          : 'w-1.5 bg-white/50 hover:bg-white/80'
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+
               {/* Checkbox & Drag Priority Badge */}
-              <div className="absolute top-2.5 left-2.5 z-10 flex items-center gap-1.5">
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute top-2.5 left-2.5 z-10 flex items-center gap-1.5"
+              >
                 <Checkbox
                   size="sm"
                   checked={isSelected}
@@ -154,7 +167,10 @@ export const ProductGridView: React.FC<ProductGridViewProps> = ({
                     isLoading={Boolean(publishingIds[p.id])}
                     disabled={Boolean(publishingIds[p.id])}
                     className="bg-emerald-600 hover:bg-emerald-700 text-xs w-full shadow-lg cursor-pointer"
-                    onClick={() => onOpenPublishModal(p)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenPublishModal(p);
+                    }}
                     leftIcon={<Icons.Rocket size={14} />}
                   >
                     {t('table.publish_now')}
@@ -230,26 +246,40 @@ export const ProductGridView: React.FC<ProductGridViewProps> = ({
                   {t('table.col_sold')}: <strong className="text-slate-800 dark:text-slate-200">{formatNumber(p.soldCount)}</strong>
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
-                  {!isDraft && onUnpublishProduct && (
+                  {isPublished ? (
+                    onUnpublishProduct && (
+                      <button
+                        type="button"
+                        onClick={() => onUnpublishProduct(p)}
+                        disabled={Boolean(unpublishingIds[p.id] || publishingIds[p.id])}
+                        className="p-1.5 text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                        title={t('table.unpublish_tooltip')}
+                      >
+                        {unpublishingIds[p.id] ? (
+                          <span className="block w-3.5 h-3.5 border-2 border-amber-500 border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <Icons.EyeOff size={14} />
+                        )}
+                      </button>
+                    )
+                  ) : (
                     <button
                       type="button"
-                      onClick={() => onUnpublishProduct(p)}
-                      disabled={Boolean(unpublishingIds[p.id] || publishingIds[p.id])}
-                      className="p-1.5 text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-                      title={t('table.unpublish_tooltip')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenPublishModal(p);
+                      }}
+                      disabled={Boolean(publishingIds[p.id] || unpublishingIds[p.id])}
+                      className="p-1.5 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                      title={t('table.publish_tooltip')}
                     >
-                      <Icons.EyeOff size={14} />
+                      {publishingIds[p.id] ? (
+                        <span className="block w-3.5 h-3.5 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                      ) : (
+                        <Icons.Rocket size={14} />
+                      )}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onOpenPublishModal(p)}
-                    disabled={Boolean(publishingIds[p.id] || unpublishingIds[p.id])}
-                    className="p-1.5 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-                    title={t('table.publish_tooltip')}
-                  >
-                    <Icons.Rocket size={14} />
-                  </button>
                   <button
                     type="button"
                     onClick={() => onSelectProduct(p)}

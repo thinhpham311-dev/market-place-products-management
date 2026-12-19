@@ -15,6 +15,7 @@ export type TabType =
   | 'products'
   | 'inventory'
   | 'categories'
+  | 'media'
   | 'shops'
   | 'analytics'
   | 'settings';
@@ -24,6 +25,7 @@ export const TAB_ROUTES: Record<TabType, string> = {
   products: '/products?tab=all',
   inventory: '/inventory?tab=stock',
   categories: '/categories?tab=all',
+  media: '/media',
   shops: '/shops?tab=all',
   analytics: '/analytics?tab=overview',
   settings: '/settings?tab=general',
@@ -85,6 +87,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badgeVariant: 'danger',
     },
     { id: 'categories', href: TAB_ROUTES.categories, label: t('nav.categories'), icon: Icons.Layers, badge: productCounts.categories },
+    { id: 'media', href: TAB_ROUTES.media, label: t('nav.media'), icon: Icons.ImageIcon, badge: 'Cloud', badgeVariant: 'primary' },
     {
       id: 'shops',
       href: TAB_ROUTES.shops,

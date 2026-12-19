@@ -4,11 +4,11 @@ import {
   buildAdminHeaders,
   buildUpstreamHeaderDetails,
   createMisconfiguredResponse,
-  createProxyErrorResponse,
   getUpstreamAdminAuth,
   getUpstreamBaseUrl,
   safeParseJsonBody,
 } from "@/lib/api/upstreamProxy";
+import { handleAxiosError } from "@/lib/http/handleAxiosError";
 import {
   getHttpErrorStatus,
   isRecord,
@@ -16,7 +16,7 @@ import {
 } from "@/lib/utils/extract";
 import { DEFAULT_SPU_VARIATION_IMAGE } from "@/services/ProductService";
 
-interface SanitizedSpuPayload {
+interface BaseSpuPayload {
   product_name: string;
   product_thumb: string;
   product_description: string;
@@ -35,6 +35,16 @@ interface SanitizedSpuPayload {
   }>;
 }
 
+interface SanitizedSpuPayload extends BaseSpuPayload {
+  product_images?: string[];
+}
+
+function stripOptionalImages(payload: SanitizedSpuPayload): BaseSpuPayload {
+  const { product_images: _omitted, ...strictPayload } = payload;
+  void _omitted;
+  return strictPayload;
+}
+
 function sanitizeSpuPayload(body: Record<string, unknown>): SanitizedSpuPayload {
   const productName =
     typeof body.product_name === "string" && body.product_name.trim()
@@ -43,16 +53,54 @@ function sanitizeSpuPayload(body: Record<string, unknown>): SanitizedSpuPayload 
         ? body.name.trim()
         : `Sản phẩm SPU ${Date.now().toString().slice(-4)}`;
 
+  const isValidImgUrl = (val: unknown): val is string => {
+    if (typeof val !== "string") return false;
+    const t = val.trim();
+    if (!t || t === "product_thumb" || t.includes("undefined")) return false;
+    return (
+      t.startsWith("http://") ||
+      t.startsWith("https://") ||
+      t.startsWith("/") ||
+      t.startsWith("data:image/")
+    );
+  };
+
+  const rawImagesList: unknown[] = Array.isArray(body.product_images)
+    ? body.product_images
+    : Array.isArray(body.images)
+      ? body.images
+      : [];
+  const validGalleryImages = Array.from(
+    new Set(rawImagesList.filter(isValidImgUrl).map((u) => u.trim())),
+  );
+  const realGalleryImages = validGalleryImages.filter(
+    (u) => u !== DEFAULT_SPU_VARIATION_IMAGE,
+  );
+
   const rawThumb =
     typeof body.product_thumb === "string" && body.product_thumb.trim()
       ? body.product_thumb.trim()
       : typeof body.thumbnail === "string" && body.thumbnail.trim()
         ? body.thumbnail.trim()
         : "";
-  const productThumb =
-    rawThumb && rawThumb !== "product_thumb" && !rawThumb.includes("undefined")
-      ? rawThumb
-      : DEFAULT_SPU_VARIATION_IMAGE;
+  const hasRealThumb =
+    isValidImgUrl(rawThumb) && rawThumb !== DEFAULT_SPU_VARIATION_IMAGE;
+
+  const productThumb = hasRealThumb
+    ? rawThumb
+    : realGalleryImages[0] ||
+      (isValidImgUrl(rawThumb) ? rawThumb : "") ||
+      validGalleryImages[0] ||
+      DEFAULT_SPU_VARIATION_IMAGE;
+
+  const productImages = Array.from(
+    new Set(
+      [
+        productThumb,
+        ...(realGalleryImages.length > 0 ? realGalleryImages : validGalleryImages),
+      ].filter(isValidImgUrl),
+    ),
+  );
 
   const productDescription =
     typeof body.product_description === "string" &&
@@ -182,6 +230,7 @@ function sanitizeSpuPayload(body: Record<string, unknown>): SanitizedSpuPayload 
   return {
     product_name: productName,
     product_thumb: productThumb,
+    ...(productImages.length > 0 ? { product_images: productImages } : {}),
     product_description: productDescription,
     product_price: productPrice,
     product_brand: productBrand,
@@ -200,6 +249,24 @@ function isDuplicateError(err: unknown): boolean {
   return msg.includes("E11000") || msg.toLowerCase().includes("duplicate");
 }
 
+function extractRawError(err: unknown): { status: number; rawMessage: string } {
+  if (axios.isAxiosError(err)) {
+    const status = err.response?.status || 500;
+    const data = err.response?.data;
+    const rawMsg =
+      (isRecord(data) && typeof data.message === "string" && data.message.trim()) ||
+      (isRecord(data) && typeof data.error === "string" && data.error.trim()) ||
+      (typeof data === "string" && data.trim()) ||
+      err.message ||
+      `HTTP ${status}`;
+    return { status, rawMessage: rawMsg };
+  }
+  if (err instanceof Error) {
+    return { status: 500, rawMessage: err.message };
+  }
+  return { status: 500, rawMessage: "Unknown error" };
+}
+
 export async function GET(): Promise<Response> {
   return NextResponse.json({
     endpoint: "/api/product/spu/create",
@@ -215,39 +282,87 @@ export async function POST(req: Request): Promise<Response> {
 
     const rawBody = await safeParseJsonBody(req);
     let payload = sanitizeSpuPayload(rawBody);
-    const { headers: initialHeaders, apiKey } = buildUpstreamHeaderDetails(
-      req,
-      { includeDefaultClientId: true },
-    );
+    const { headers: initialHeaders, cleanAuthorization, apiKey } =
+      buildUpstreamHeaderDetails(req, { includeDefaultClientId: true });
 
     let currentHeaders: Record<string, string> = { ...initialHeaders };
     const upstreamUrl = `${upstreamBase}/v1/api/product/spu/create`;
 
-    const executePost = (
+    const executePostWithSchemaFallback = async (
       headersToUse: Record<string, string>,
       dataToPost: SanitizedSpuPayload,
-    ) => axios.post(upstreamUrl, dataToPost, { headers: headersToUse, timeout: 10000 });
+    ): Promise<unknown> => {
+      try {
+        const res = await axios.post(upstreamUrl, dataToPost, {
+          headers: headersToUse,
+          timeout: 10000,
+        });
+        return res.data;
+      } catch (err: unknown) {
+        const status = getHttpErrorStatus(err);
+        // If backend uses strict Joi/Zod schema that rejects unknown `product_images`,
+        // retry with the strict 9-field SPU payload (preserving Cloudinary URL in `product_thumb`)
+        if (
+          dataToPost.product_images &&
+          (status === 400 || status === 422 || status === 500)
+        ) {
+          const strictRes = await axios.post(
+            upstreamUrl,
+            stripOptionalImages(dataToPost),
+            { headers: headersToUse, timeout: 10000 },
+          );
+          return strictRes.data;
+        }
+        throw err;
+      }
+    };
 
     let responseData: unknown = null;
     let lastError: unknown = null;
 
     try {
-      const res = await executePost(currentHeaders, payload);
-      responseData = res.data;
+      responseData = await executePostWithSchemaFallback(currentHeaders, payload);
     } catch (err: unknown) {
       lastError = err;
       const status = getHttpErrorStatus(err);
 
-      if (status === 401 || status === 403 || !currentHeaders["authorization"]) {
+      if (
+        status === 401 ||
+        status === 403 ||
+        status === 500 ||
+        !currentHeaders["authorization"]
+      ) {
+        const retryHeaderVariants: Array<Record<string, string>> = [];
+        if (cleanAuthorization) {
+          retryHeaderVariants.push({
+            ...initialHeaders,
+            authorization: `Bearer ${cleanAuthorization}`,
+          });
+        }
         const upstreamAuth = await getUpstreamAdminAuth(true);
         if (upstreamAuth) {
-          currentHeaders = buildAdminHeaders(apiKey, upstreamAuth);
+          const adminHeaders = buildAdminHeaders(apiKey, upstreamAuth);
+          retryHeaderVariants.push(adminHeaders, {
+            ...adminHeaders,
+            authorization: `Bearer ${upstreamAuth.accessToken}`,
+          });
+        }
+
+        for (const headersToTry of retryHeaderVariants) {
           try {
-            const retryRes = await executePost(currentHeaders, payload);
-            responseData = retryRes.data;
+            responseData = await executePostWithSchemaFallback(
+              headersToTry,
+              payload,
+            );
+            currentHeaders = headersToTry;
             lastError = null;
+            break;
           } catch (retryErr: unknown) {
             lastError = retryErr;
+            if (isDuplicateError(retryErr)) {
+              currentHeaders = headersToTry;
+              break;
+            }
           }
         }
       }
@@ -258,8 +373,10 @@ export async function POST(req: Request): Promise<Response> {
           product_name: `${payload.product_name} - ${Date.now().toString().slice(-4)}`,
         };
         try {
-          const retrySlugRes = await executePost(currentHeaders, payload);
-          responseData = retrySlugRes.data;
+          responseData = await executePostWithSchemaFallback(
+            currentHeaders,
+            payload,
+          );
           lastError = null;
         } catch (slugErr: unknown) {
           lastError = slugErr;
@@ -271,8 +388,38 @@ export async function POST(req: Request): Promise<Response> {
       return NextResponse.json(responseData);
     }
 
-    return createProxyErrorResponse(lastError);
+    const normalized = handleAxiosError(lastError);
+    const detail = extractRawError(lastError);
+    return NextResponse.json(
+      {
+        message: normalized.message,
+        rawMessage: detail.rawMessage,
+        upstreamStatus: detail.status,
+        upstreamPath: "/v1/api/product/spu/create",
+        errors: normalized.errors ?? {
+          upstreamPath: "/v1/api/product/spu/create",
+          upstreamStatus: detail.status,
+          rawMessage: detail.rawMessage,
+        },
+      },
+      { status: normalized.status },
+    );
   } catch (error: unknown) {
-    return createProxyErrorResponse(error);
+    const normalized = handleAxiosError(error);
+    const detail = extractRawError(error);
+    return NextResponse.json(
+      {
+        message: normalized.message,
+        rawMessage: detail.rawMessage,
+        upstreamStatus: detail.status,
+        upstreamPath: "/v1/api/product/spu/create",
+        errors: normalized.errors ?? {
+          upstreamPath: "/v1/api/product/spu/create",
+          upstreamStatus: detail.status,
+          rawMessage: detail.rawMessage,
+        },
+      },
+      { status: normalized.status },
+    );
   }
 }

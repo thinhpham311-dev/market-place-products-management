@@ -4,14 +4,20 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Product } from '@/types/product';
 import { useAppDispatch } from '@/store/hooks';
-import { publishProduct } from '@/store/slices/productsSlice';
+import { publishProduct, unpublishProduct } from '@/store/slices/productsSlice';
 import { setActiveTab, showErrorToast, showToast } from '@/store/slices/uiSlice';
-import { apiPublishSpu } from '@/services/ProductService';
+import {
+  apiPublishSpu,
+  apiUnpublishSpu,
+  isProductPublished,
+} from '@/services/ProductService';
 import { syncAllSpuProducts } from '@/lib/sync/spuSync';
 import { getApiErrorMessage } from '@/lib/http/handleAxiosError';
 import { useTranslation } from '@/lib/i18n/useTranslation';
 import { Button } from '@/components/ui/Button';
+import { StatusBadge } from '@/components/ui/Badge';
 import { Icons } from '@/components/ui/Icons';
+import { ProductThumbnail } from '@/components/dashboard/product-list/ProductThumbnail';
 
 interface ProductPublishViewProps {
   product: Product;
@@ -33,7 +39,13 @@ export const ProductPublishView: React.FC<ProductPublishViewProps> = ({ product 
 
   const [selectedChannels, setSelectedChannels] = useState<
     ('shopee' | 'tiktok' | 'lazada' | 'website')[]
-  >(['website', 'shopee', 'tiktok']);
+  >(() =>
+    Array.isArray(product.channels) && product.channels.length > 0
+      ? product.channels
+      : ['website', 'shopee', 'tiktok']
+  );
+
+  const isCurrentlyPublished = isProductPublished(product);
 
   const publishMode: 'instant' | 'scheduled' =
     searchParams.get('tab') === 'scheduled' ? 'scheduled' : 'instant';
@@ -53,15 +65,18 @@ export const ProductPublishView: React.FC<ProductPublishViewProps> = ({ product 
     }
   }, [searchParams, setPublishMode]);
 
-  const [scheduleDate, setScheduleDate] = useState('2026-10-10');
-  const [scheduleTime, setScheduleTime] = useState('00:00');
+  const [scheduleDate, setScheduleDate] = useState(() =>
+    new Date().toISOString().split('T')[0]
+  );
+  const [scheduleTime, setScheduleTime] = useState('09:00');
   const [isPublishing, setIsPublishing] = useState(false);
+  const [isUnpublishing, setIsUnpublishing] = useState(false);
   const [publishStep, setPublishStep] = useState(0);
 
   const toggleChannel = (ch: 'shopee' | 'tiktok' | 'lazada' | 'website') => {
     if (selectedChannels.includes(ch)) {
       if (selectedChannels.length === 1) {
-        alert('Vui lòng chọn ít nhất 1 kênh để xuất bản!');
+        dispatch(showErrorToast('Vui lòng chọn ít nhất 1 kênh để xuất bản!'));
         return;
       }
       setSelectedChannels(selectedChannels.filter((c) => c !== ch));
@@ -78,8 +93,27 @@ export const ProductPublishView: React.FC<ProductPublishViewProps> = ({ product 
     { label: 'Tồn kho khả dụng', valid: product.stock > 0 },
   ];
 
+  const handleExecuteUnpublish = async () => {
+    if (isPublishing || isUnpublishing) return;
+    setIsUnpublishing(true);
+    try {
+      await apiUnpublishSpu(product);
+      dispatch(unpublishProduct(product.id));
+      await syncAllSpuProducts(dispatch);
+      dispatch(
+        showToast(`Đã gỡ xuất bản sản phẩm "${tp(product.name)}" về bản nháp!`)
+      );
+      dispatch(setActiveTab('products'));
+      router.push('/products');
+    } catch (error: unknown) {
+      dispatch(showErrorToast(getApiErrorMessage(error)));
+    } finally {
+      setIsUnpublishing(false);
+    }
+  };
+
   const handleExecutePublish = async () => {
-    if (isPublishing) return;
+    if (isPublishing || isUnpublishing) return;
     setIsPublishing(true);
     setPublishStep(1);
 
@@ -157,16 +191,20 @@ export const ProductPublishView: React.FC<ProductPublishViewProps> = ({ product 
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-5 sm:p-6 space-y-5 text-slate-700 dark:text-slate-300">
         {/* Product Preview Card */}
         <div className="flex items-center gap-3.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-          <img
-            src={product.thumbnail}
+          <ProductThumbnail
+            thumbnail={product.thumbnail}
+            images={product.images}
             alt={tp(product.name)}
-            className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+            className="w-14 h-14 rounded-xl border border-slate-200 dark:border-slate-700 shrink-0"
           />
           <div className="min-w-0 flex-1">
-            <span className="text-xs font-mono text-indigo-600 dark:text-indigo-400 font-semibold block">
-              {product.sku}
-            </span>
-            <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-mono text-indigo-600 dark:text-indigo-400 font-semibold">
+                {product.sku}
+              </span>
+              <StatusBadge status={product.status} />
+            </div>
+            <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate mt-0.5">
               {tp(product.name)}
             </h4>
             <div className="flex items-center gap-2 mt-1 text-xs">
@@ -350,24 +388,46 @@ export const ProductPublishView: React.FC<ProductPublishViewProps> = ({ product 
         )}
 
         {/* Footer Actions */}
-        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2.5">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => router.back()}
-            disabled={isPublishing}
-          >
-            Hủy bỏ
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={handleExecutePublish}
-            isLoading={isPublishing}
-            leftIcon={<Icons.Rocket size={15} />}
-          >
-            {publishMode === 'instant' ? 'Xuất bản ngay' : 'Đặt lịch hẹn giờ đăng'}
-          </Button>
+        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+          <div>
+            {isCurrentlyPublished && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleExecuteUnpublish}
+                isLoading={isUnpublishing}
+                disabled={isPublishing || isUnpublishing}
+                leftIcon={<Icons.EyeOff size={15} />}
+                className="text-amber-600 dark:text-amber-400 border-amber-300 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+              >
+                Gỡ xuất bản (Về nháp)
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2.5 ml-auto">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => router.back()}
+              disabled={isPublishing || isUnpublishing}
+            >
+              Hủy bỏ
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleExecutePublish}
+              isLoading={isPublishing}
+              disabled={isPublishing || isUnpublishing}
+              leftIcon={<Icons.Rocket size={15} />}
+            >
+              {publishMode === 'instant'
+                ? isCurrentlyPublished
+                  ? 'Cập nhật xuất bản'
+                  : 'Xuất bản ngay'
+                : 'Đặt lịch hẹn giờ đăng'}
+            </Button>
+          </div>
         </div>
       </div>
     </div>

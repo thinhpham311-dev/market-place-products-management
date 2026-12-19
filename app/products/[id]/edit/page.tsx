@@ -107,9 +107,25 @@ export default function EditProductPage() {
         ? mapSpuToProduct(rawUpdatedSpu, 0, targetStatus)
         : null;
 
+      const updatedThumb =
+        (typeof spuPayload.product_thumb === 'string' && spuPayload.product_thumb.trim()) ||
+        mappedFromApi?.thumbnail ||
+        productData.thumbnail ||
+        product.thumbnail;
+      const updatedImages =
+        mappedFromApi?.images && mappedFromApi.images.length > 1
+          ? mappedFromApi.images
+          : Array.isArray(spuPayload.product_images) && spuPayload.product_images.length > 0
+            ? (spuPayload.product_images as string[])
+            : productData.images && productData.images.length > 0
+              ? productData.images
+              : product.images;
+
       const updatedChanges: Partial<Product> = {
         ...productData,
         ...(mappedFromApi || {}),
+        thumbnail: updatedThumb,
+        images: updatedImages,
         status: targetStatus,
       };
 

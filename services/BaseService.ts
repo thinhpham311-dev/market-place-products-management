@@ -178,6 +178,7 @@ function normalizeEndpointPath(reqUrl: string): string {
 }
 
 const ENDPOINT_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ["/product/spu/all/list", "Danh sách tất cả sản phẩm"],
   ["/product/spu/published/list", "Danh sách sản phẩm đang bán"],
   ["/product/spu/drafted/list", "Danh sách sản phẩm nháp"],
   ["/category/all/list", "Danh sách danh mục"],
@@ -191,6 +192,10 @@ const ENDPOINT_LABELS: ReadonlyArray<readonly [string, string]> = [
   ["/category/update", "Cập nhật danh mục"],
   ["/category/status", "Cập nhật danh mục"],
   ["/shop/refreshtoken", "Làm mới phiên đăng nhập"],
+  ["/upload/image", "Tải lên hình ảnh"],
+  ["/upload/folders", "Danh sách thư mục Cloudinary"],
+  ["/upload/images", "Danh sách hình ảnh Cloudinary"],
+  ["/upload/assets", "Danh sách tài nguyên Cloudinary"],
 ];
 
 export function resolveApiEndpointLabel(endpoint: string): string {

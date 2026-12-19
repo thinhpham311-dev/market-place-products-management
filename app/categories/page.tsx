@@ -35,32 +35,25 @@ export default function CategoriesPage() {
   const signedIn = useAppSelector((s) => s.auth.session.signedIn);
 
   const [pendingCategoryId, setPendingCategoryId] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [refreshTick, setRefreshTick] = useState<number>(0);
+  const [loadedRequestKey, setLoadedRequestKey] = useState<string>('');
   const [isDeletingCategory, setIsDeletingCategory] = useState<boolean>(false);
   const [updatingCategoryIds, setUpdatingCategoryIds] = useState<
     Record<string, boolean>
   >({});
 
-  const fetchCategories = useCallback(async () => {
-    if (!isHydrated || !signedIn) return;
-    setIsLoading(true);
-    try {
-      const res = await apiGetCategoryAllList();
-      const rawCategories = extractCategoryArray(res.data);
-      if (Array.isArray(rawCategories)) {
-        const mapped = mapRawCategoryList(rawCategories);
-        dispatch(setCategories(mapped));
-      }
-    } catch {
-      // Keep existing categories state if upstream API is unreachable
-    } finally {
-      setIsLoading(false);
-    }
-  }, [isHydrated, signedIn, dispatch]);
+  const canFetch = isHydrated && signedIn && canManage;
+  const requestKey = `${signedIn ? '1' : '0'}:${refreshTick}`;
+  const isLoading = !isHydrated || (canFetch && loadedRequestKey !== requestKey);
+
+  const fetchCategories = useCallback(() => {
+    setRefreshTick((t) => t + 1);
+  }, []);
 
   useEffect(() => {
-    if (!isHydrated || !signedIn) return;
+    if (!canFetch) return;
     let cancelled = false;
+    const reqKey = requestKey;
     apiGetCategoryAllList()
       .then((res) => {
         if (cancelled) return;
@@ -71,11 +64,16 @@ export default function CategoriesPage() {
       })
       .catch(() => {
         // Keep existing categories state if upstream API is unreachable
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadedRequestKey(reqKey);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [isHydrated, signedIn, dispatch]);
+  }, [canFetch, requestKey, dispatch]);
 
   useEffect(() => {
     if (!isHydrated || !signedIn || products.length > 0) return;
@@ -112,7 +110,7 @@ export default function CategoriesPage() {
         )
       );
       setPendingCategoryId(null);
-      void fetchCategories();
+      fetchCategories();
     } catch (err: unknown) {
       const msg = getApiErrorMessage(err);
       dispatch(
@@ -158,7 +156,7 @@ export default function CategoriesPage() {
           } (/v1/api/category/update/${targetCategoryId})`
         )
       );
-      void fetchCategories();
+      fetchCategories();
     } catch (err: unknown) {
       dispatch(
         toggleCategoryStatus({
@@ -187,7 +185,7 @@ export default function CategoriesPage() {
         products={products}
         isLoading={isLoading}
         updatingCategoryIds={updatingCategoryIds}
-        onRefresh={() => void fetchCategories()}
+        onRefresh={fetchCategories}
         onToggleCategoryStatus={handleToggleCategoryStatus}
         onDeleteCategory={(id) => setPendingCategoryId(id)}
       />

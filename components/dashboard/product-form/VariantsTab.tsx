@@ -16,6 +16,7 @@ import { safeExtractString, slugify } from '@/lib/utils/extract';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Icons } from '@/components/ui/Icons';
+import { CompactImageUploadButton } from '@/components/ui/ImageUploadField';
 
 interface VariantsTabProps {
   hasVariants: boolean;
@@ -359,7 +360,7 @@ export const VariantsTab: React.FC<VariantsTabProps> = ({
                           className="w-full text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1 text-slate-600 dark:text-slate-300 outline-none"
                         />
                       </div>
-                      <div className="sm:col-span-4 flex items-center gap-2">
+                      <div className="sm:col-span-4 flex items-center gap-1.5">
                         <img
                           src={opt.image || DEFAULT_SPU_VARIATION_IMAGE}
                           alt={opt.label}
@@ -372,7 +373,14 @@ export const VariantsTab: React.FC<VariantsTabProps> = ({
                             handleUpdateOptionField(groupIdx, optIdx, 'image', e.target.value)
                           }
                           placeholder="image URL..."
-                          className="w-full text-[11px] font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-slate-600 dark:text-slate-300 outline-none"
+                          className="w-full min-w-0 text-[11px] font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-slate-600 dark:text-slate-300 outline-none"
+                        />
+                        <CompactImageUploadButton
+                          folderName="products/variants"
+                          title="Tải ảnh biến thể lên"
+                          onUploaded={(url) =>
+                            handleUpdateOptionField(groupIdx, optIdx, 'image', url)
+                          }
                         />
                       </div>
                       <div className="sm:col-span-1 text-right">
@@ -429,7 +437,7 @@ export const VariantsTab: React.FC<VariantsTabProps> = ({
                       className="w-full text-xs font-mono bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-600 dark:text-slate-300 outline-none"
                     />
                   </div>
-                  <div className="sm:col-span-3">
+                  <div className="sm:col-span-3 flex items-center gap-1.5">
                     <input
                       type="text"
                       value={draftOption.image}
@@ -440,7 +448,17 @@ export const VariantsTab: React.FC<VariantsTabProps> = ({
                         }))
                       }
                       placeholder="Image URL..."
-                      className="w-full text-[11px] font-mono bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-600 dark:text-slate-300 outline-none"
+                      className="w-full min-w-0 text-[11px] font-mono bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-600 dark:text-slate-300 outline-none"
+                    />
+                    <CompactImageUploadButton
+                      folderName="products/variants"
+                      title="Tải ảnh cho tùy chọn mới"
+                      onUploaded={(url) =>
+                        setOptionInputs((prev) => ({
+                          ...prev,
+                          [groupIdx]: { ...draftOption, image: url },
+                        }))
+                      }
                     />
                   </div>
                   <div className="sm:col-span-2">

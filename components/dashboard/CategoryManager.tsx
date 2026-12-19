@@ -9,6 +9,7 @@ import { useAppSelector } from '@/store/hooks';
 import { extractIdString } from '@/lib/utils/extract';
 import { Icons } from '@/components/ui/Icons';
 import { Button } from '@/components/ui/Button';
+import { Skeleton } from '@/components/ui/Skeleton';
 import { CategoryCard } from './categories/CategoryCard';
 import { BrandManager } from './categories/BrandManager';
 import { ProductList } from '@/components/dashboard/ProductList';
@@ -377,7 +378,58 @@ export const CategoryManager: React.FC<CategoryManagerProps> = ({
       </div>
 
       {/* Nested Categories Display */}
-      {categoryTree.length === 0 ? (
+      {isLoading ? (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label="Đang tải danh sách danh mục"
+          className={
+            layoutMode === 'tree'
+              ? 'space-y-4'
+              : 'grid grid-cols-1 lg:grid-cols-2 gap-4 items-start'
+          }
+        >
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div
+              key={idx}
+              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 shadow-sm space-y-3"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <Skeleton className="w-11 h-11 rounded-xl shrink-0" />
+                  <div className="space-y-2 flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Skeleton className="h-4 w-40 max-w-full" />
+                      <Skeleton className="h-5 w-16 rounded-full" />
+                    </div>
+                    <Skeleton className="h-3 w-56 max-w-full" />
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Skeleton className="w-9 h-5 rounded-full" />
+                  <Skeleton className="w-8 h-8 rounded-lg" />
+                  <Skeleton className="w-8 h-8 rounded-lg" />
+                </div>
+              </div>
+              {idx % 2 === 0 && (
+                <div className="pl-6 sm:pl-10 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <Skeleton className="w-8 h-8 rounded-lg" />
+                      <div className="space-y-1.5">
+                        <Skeleton className="h-3.5 w-32" />
+                        <Skeleton className="h-2.5 w-20" />
+                      </div>
+                    </div>
+                    <Skeleton className="h-5 w-16 rounded-full" />
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+          <span className="sr-only">Đang tải danh sách danh mục...</span>
+        </div>
+      ) : categoryTree.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-12 text-center shadow-sm">
           <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto mb-3">
             <Icons.Layers size={24} />
