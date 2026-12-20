@@ -6,6 +6,7 @@ import {
   CreateOutboundPayload,
   CreateStockAdjustmentPayload,
   CreateStockTransferPayload,
+  QuickStockTransferPayload,
   CreateWarehousePayload,
   UpdateWarehousePayload,
   WarehouseQueryParams,
@@ -54,6 +55,15 @@ export async function apiRevokeUserAssignment(assignmentId: string) {
 export async function apiCreateStockTransfer(payload: CreateStockTransferPayload) {
   return ApiService.fetchData<Record<string, unknown>>({
     url: "/warehouse/transfers",
+    method: "post",
+    data: payload,
+    headers: buildHeaders(true),
+  });
+}
+
+export async function apiQuickStockTransfer(payload: QuickStockTransferPayload) {
+  return ApiService.fetchData<Record<string, unknown>>({
+    url: "/warehouse/transfers/quick",
     method: "post",
     data: payload,
     headers: buildHeaders(true),
@@ -192,8 +202,11 @@ export async function apiGetWarehouseInventory(
   return ApiService.fetchData<Record<string, unknown>>({
     url: `/warehouse/${encodeURIComponent(warehouseId)}/inventory`,
     method: "get",
-    params,
-    headers: buildHeaders(true),
+    params: { ...params, _t: Date.now() },
+    headers: {
+      ...buildHeaders(true),
+      "Cache-Control": "no-cache",
+    },
   });
 }
 
@@ -201,7 +214,11 @@ export async function apiGetWarehouseStockSummary(warehouseId: string) {
   return ApiService.fetchData<Record<string, unknown>>({
     url: `/warehouse/${encodeURIComponent(warehouseId)}/summary`,
     method: "get",
-    headers: buildHeaders(true),
+    params: { _t: Date.now() },
+    headers: {
+      ...buildHeaders(true),
+      "Cache-Control": "no-cache",
+    },
   });
 }
 

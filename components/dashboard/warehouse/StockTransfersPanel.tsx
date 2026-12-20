@@ -19,6 +19,7 @@ interface StockTransfersPanelProps {
   activeShopId: string;
   refreshKey?: number;
   onOpenCreateTransfer: () => void;
+  onOpenQuickTransfer?: () => void;
   onTransferChanged?: () => void;
 }
 
@@ -38,6 +39,7 @@ export const StockTransfersPanel: React.FC<StockTransfersPanelProps> = ({
   activeShopId,
   refreshKey = 0,
   onOpenCreateTransfer,
+  onOpenQuickTransfer,
   onTransferChanged,
 }) => {
   const dispatch = useAppDispatch();
@@ -204,15 +206,29 @@ export const StockTransfersPanel: React.FC<StockTransfersPanelProps> = ({
         </div>
 
         {perms.canCreateTransfer && (
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            leftIcon={<Icons.Plus size={14} />}
-            onClick={onOpenCreateTransfer}
-          >
-            Tạo Phiếu Điều Chuyển
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenQuickTransfer && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                leftIcon={<Icons.Zap size={14} />}
+                onClick={onOpenQuickTransfer}
+              >
+                Chuyển Kho Nhanh
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              leftIcon={<Icons.Plus size={14} />}
+              onClick={onOpenCreateTransfer}
+            >
+              Tạo Phiếu Điều Chuyển
+            </Button>
+          </div>
         )}
       </div>
 

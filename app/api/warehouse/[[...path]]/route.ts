@@ -9,6 +9,8 @@ import {
   safeParseJsonBody,
 } from "@/lib/api/upstreamProxy";
 
+export const dynamic = "force-dynamic";
+
 type WarehouseRouteContext = {
   params: Promise<{ path?: string[] }>;
 };
@@ -47,7 +49,14 @@ async function forwardWarehouseRequest(
       timeout: 15000,
     });
 
-    return NextResponse.json(response.data, { status: response.status || 200 });
+    return NextResponse.json(response.data, {
+      status: response.status || 200,
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+        Pragma: "no-cache",
+        Expires: "0",
+      },
+    });
   } catch (error: unknown) {
     return createProxyErrorResponse(error);
   }

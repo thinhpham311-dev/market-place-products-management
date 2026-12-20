@@ -11,20 +11,25 @@ interface InventoryStockTableProps {
   products: Product[];
   activeWarehouseId: string;
   warehouses: IWarehouse[];
+  getScopedStock?: (product: Product, warehouseId: string) => number;
   onOpenAdjust: (product: Product, type: 'in' | 'out') => void;
   onOpenTransfer: (product: Product) => void;
+  onOpenQuickTransfer?: (product: Product) => void;
 }
 
 export const InventoryStockTable: React.FC<InventoryStockTableProps> = ({
   products,
   activeWarehouseId,
   warehouses,
+  getScopedStock,
   onOpenAdjust,
   onOpenTransfer,
+  onOpenQuickTransfer,
 }) => {
   const { t, tp, tc } = useTranslation();
 
   const getProductStockForScope = (p: Product, whId: string): number => {
+    if (getScopedStock) return getScopedStock(p, whId);
     if (whId === 'all') return p.stock;
     if (p.warehouseStock && typeof p.warehouseStock[whId] === 'number') {
       return p.warehouseStock[whId];
@@ -41,7 +46,12 @@ export const InventoryStockTable: React.FC<InventoryStockTableProps> = ({
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
       {/* Mobile Responsive Inventory Cards (< md) */}
       <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
-        {products.map((p) => {
+        {products.length === 0 ? (
+          <div className="py-10 px-4 text-center text-xs text-slate-400">
+            Không có sản phẩm nào phù hợp trong kho này.
+          </div>
+        ) : (
+          products.map((p) => {
           const scopedStock = getProductStockForScope(p, activeWarehouseId);
           const isOut = scopedStock === 0;
           const isLow =
@@ -111,9 +121,10 @@ export const InventoryStockTable: React.FC<InventoryStockTableProps> = ({
               {/* Warehouse breakdown if All */}
               {activeWarehouseId === 'all' && warehouses.length > 0 && (
                 <div className="flex flex-wrap gap-1 text-[10px] font-mono text-slate-400">
-                  {warehouses.map((w) => {
-                    const whStock = getProductStockForScope(p, w.id);
-                    return (
+                  {warehouses
+                    .map((w) => ({ w, whStock: getProductStockForScope(p, w.id) }))
+                    .filter(({ whStock }) => whStock > 0)
+                    .map(({ w, whStock }) => (
                       <span
                         key={w.id}
                         className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
@@ -121,23 +132,36 @@ export const InventoryStockTable: React.FC<InventoryStockTableProps> = ({
                       >
                         {w.code}: {whStock}
                       </span>
-                    );
-                  })}
+                    ))}
                 </div>
               )}
 
               {/* Quick Actions */}
-              <div className="pt-2 flex items-center justify-between gap-1.5 border-t border-slate-100 dark:border-slate-800/60">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="text-xs h-7.5 px-2.5 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
-                  onClick={() => onOpenTransfer(p)}
-                  title="Chuyển kho sản phẩm này"
-                  leftIcon={<Icons.Boxes size={12} />}
-                >
-                  Chuyển kho
-                </Button>
+              <div className="pt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 dark:border-slate-800/60">
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-xs h-7.5 px-2.5 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
+                    onClick={() => onOpenTransfer(p)}
+                    title="Tạo phiếu chuyển kho sản phẩm này"
+                    leftIcon={<Icons.Boxes size={12} />}
+                  >
+                    Chuyển kho
+                  </Button>
+                  {onOpenQuickTransfer && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-xs h-7.5 px-2 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
+                      onClick={() => onOpenQuickTransfer(p)}
+                      title="Chuyển kho nhanh (hoàn tất ngay)"
+                      leftIcon={<Icons.Zap size={12} />}
+                    >
+                      Nhanh
+                    </Button>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-1.5">
                   <Button
@@ -162,7 +186,8 @@ export const InventoryStockTable: React.FC<InventoryStockTableProps> = ({
               </div>
             </div>
           );
-        })}
+        })
+        )}
       </div>
 
       {/* Desktop Full Table View (>= md) */}
@@ -185,7 +210,14 @@ export const InventoryStockTable: React.FC<InventoryStockTableProps> = ({
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-          {products.map((p) => {
+          {products.length === 0 ? (
+            <tr>
+              <td colSpan={6} className="py-10 text-center text-xs text-slate-400">
+                Không có sản phẩm nào phù hợp trong kho này.
+              </td>
+            </tr>
+          ) : (
+            products.map((p) => {
             const scopedStock = getProductStockForScope(p, activeWarehouseId);
             const isOut = scopedStock === 0;
             const isLow = scopedStock <= Math.max(1, Math.round(p.lowStockThreshold * (activeWarehouseId === 'all' ? 1 : 0.4))) && !isOut;
@@ -238,9 +270,10 @@ export const InventoryStockTable: React.FC<InventoryStockTableProps> = ({
                     {/* Breakdown by warehouse if "All" is active */}
                     {activeWarehouseId === 'all' && (
                       <div className="flex flex-wrap gap-1 text-[10px] font-mono text-slate-400">
-                        {warehouses.map((w) => {
-                          const whStock = getProductStockForScope(p, w.id);
-                          return (
+                        {warehouses
+                          .map((w) => ({ w, whStock: getProductStockForScope(p, w.id) }))
+                          .filter(({ whStock }) => whStock > 0)
+                          .map(({ w, whStock }) => (
                             <span
                               key={w.id}
                               className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
@@ -248,8 +281,7 @@ export const InventoryStockTable: React.FC<InventoryStockTableProps> = ({
                             >
                               {w.code}: {whStock}
                             </span>
-                          );
-                        })}
+                          ))}
                       </div>
                     )}
                   </div>
@@ -261,17 +293,29 @@ export const InventoryStockTable: React.FC<InventoryStockTableProps> = ({
 
                 <td className="py-3 px-4 text-right sticky right-0 z-10 bg-white/95 dark:bg-slate-900/95 group-hover:bg-slate-50/95 dark:group-hover:bg-slate-800/95 backdrop-blur-sm border-l border-slate-100 dark:border-slate-800/80">
                   <div className="flex items-center justify-end gap-1.5">
-                    {/* Transfer Button */}
+                    {/* Transfer Buttons */}
                     <Button
                       size="sm"
                       variant="outline"
                       className="text-xs h-7 px-2 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
                       onClick={() => onOpenTransfer(p)}
-                      title="Chuyển kho sản phẩm này"
+                      title="Tạo phiếu chuyển kho sản phẩm này"
                       leftIcon={<Icons.Boxes size={12} />}
                     >
                       Chuyển
                     </Button>
+                    {onOpenQuickTransfer && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-xs h-7 px-2 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                        onClick={() => onOpenQuickTransfer(p)}
+                        title="Chuyển kho nhanh (hoàn tất ngay)"
+                        leftIcon={<Icons.Zap size={12} />}
+                      >
+                        Nhanh
+                      </Button>
+                    )}
 
                     <Button
                       size="sm"
@@ -295,7 +339,8 @@ export const InventoryStockTable: React.FC<InventoryStockTableProps> = ({
                 </td>
               </tr>
             );
-          })}
+          })
+          )}
         </tbody>
       </table>
       </div>

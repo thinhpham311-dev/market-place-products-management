@@ -110,6 +110,7 @@ function mergePreservedMedia(incoming: Product, existingItems: Product[]): Produ
     ...incoming,
     thumbnail: nextThumb,
     images: nextImages,
+    warehouseStock: incoming.warehouseStock ?? matched.warehouseStock,
   };
 }
 
@@ -282,49 +283,80 @@ const productsSlice = createSlice({
       state,
       action: PayloadAction<{
         productId: string;
+        sku?: string;
         fromWarehouseId: string;
         fromWarehouseName: string;
         toWarehouseId: string;
         toWarehouseName: string;
         quantity: number;
+        sourceStockBefore?: number;
+        destStockBefore?: number;
         reason?: string;
         staffName?: string;
       }>
     ) {
       const {
         productId,
+        sku,
         fromWarehouseId,
         fromWarehouseName,
         toWarehouseId,
         toWarehouseName,
         quantity,
+        sourceStockBefore,
+        destStockBefore,
         reason,
         staffName,
       } = action.payload;
 
-      const product = state.items.find((p) => p.id === productId);
+      const product = state.items.find(
+        (p) => matchesProductId(p, productId) || (Boolean(sku) && p.sku === sku)
+      );
       if (!product || quantity <= 0) return;
 
       if (!product.warehouseStock) {
-        product.warehouseStock = {
-          'wh-a1': Math.round(product.stock * 0.5),
-          'wh-a2': Math.round(product.stock * 0.3),
-          'wh-b1': Math.max(0, product.stock - Math.round(product.stock * 0.5) - Math.round(product.stock * 0.3)),
-        };
+        product.warehouseStock = {};
       }
 
-      const sourceStock = product.warehouseStock[fromWarehouseId] ?? 0;
+      const resolveFallbackStock = (whId: string): number => {
+        if (typeof product.warehouseStock?.[whId] === 'number') {
+          return product.warehouseStock[whId];
+        }
+        if (whId === 'wh-a1') return Math.round(product.stock * 0.5);
+        if (whId === 'wh-a2') return Math.round(product.stock * 0.3);
+        if (whId === 'wh-b1') {
+          return Math.max(
+            0,
+            product.stock - Math.round(product.stock * 0.5) - Math.round(product.stock * 0.3)
+          );
+        }
+        return Math.max(quantity, Math.round(product.stock / 3));
+      };
+
+      const sourceStock =
+        typeof sourceStockBefore === 'number'
+          ? Math.max(0, sourceStockBefore)
+          : resolveFallbackStock(fromWarehouseId);
       const transferQty = Math.min(sourceStock, quantity);
       if (transferQty <= 0) return;
 
-      product.warehouseStock[fromWarehouseId] = sourceStock - transferQty;
-      product.warehouseStock[toWarehouseId] = (product.warehouseStock[toWarehouseId] ?? 0) + transferQty;
+      const destStock =
+        typeof destStockBefore === 'number'
+          ? Math.max(0, destStockBefore)
+          : typeof product.warehouseStock[toWarehouseId] === 'number'
+          ? product.warehouseStock[toWarehouseId]
+          : toWarehouseId === 'wh-a1' || toWarehouseId === 'wh-a2' || toWarehouseId === 'wh-b1'
+          ? resolveFallbackStock(toWarehouseId)
+          : 0;
+
+      product.warehouseStock[fromWarehouseId] = Math.max(0, sourceStock - transferQty);
+      product.warehouseStock[toWarehouseId] = destStock + transferQty;
 
       state.inventoryLogs.unshift({
         id: `log-transfer-${Date.now()}`,
         productId: product.id,
         productName: product.name,
-        sku: product.sku,
+        sku: sku || product.sku,
         type: 'adjustment',
         quantity: transferQty,
         previousStock: product.stock,
@@ -337,6 +369,31 @@ const productsSlice = createSlice({
         targetWarehouseId: toWarehouseId,
         targetWarehouseName: toWarehouseName,
       });
+    },
+
+    // Sync authoritative warehouse inventory fetched from API into Redux products
+    syncWarehouseInventoryToProducts(
+      state,
+      action: PayloadAction<{
+        warehouseId: string;
+        items: Array<{ productId?: string; sku: string; quantity: number }>;
+      }>
+    ) {
+      const { warehouseId, items } = action.payload;
+      if (!warehouseId || warehouseId === 'all') return;
+
+      for (const product of state.items) {
+        const matchedItems = items.filter(
+          (item) =>
+            (Boolean(item.productId) && matchesProductId(product, item.productId!)) ||
+            (Boolean(item.sku) && product.sku === item.sku)
+        );
+        const qty = matchedItems.reduce((sum, item) => sum + Math.max(0, item.quantity), 0);
+        if (!product.warehouseStock) {
+          product.warehouseStock = {};
+        }
+        product.warehouseStock[warehouseId] = qty;
+      }
     },
 
     // Publish / schedule a product to channels
@@ -590,6 +647,7 @@ export const {
   quickUpdateStock,
   adjustStock,
   transferStockBetweenWarehouses,
+  syncWarehouseInventoryToProducts,
   publishProduct,
   unpublishProduct,
   bulkPublish,

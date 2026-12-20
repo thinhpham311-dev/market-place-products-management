@@ -202,6 +202,7 @@ const ENDPOINT_LABELS: ReadonlyArray<readonly [string, string]> = [
   ["/warehouse/assign-role", "Phân quyền nhân sự kho"],
   ["/warehouse/user-assignments", "Danh sách phân quyền kho"],
   ["/warehouse/assignments", "Thu hồi quyền kho"],
+  ["/warehouse/transfers/quick", "Chuyển kho nhanh"],
   ["/warehouse/transfers", "Điều chuyển tồn kho"],
   ["/warehouse/receipts", "Phiếu nhập/xuất kho"],
   ["/warehouse/shop", "Danh sách kho hàng theo cửa hàng"],

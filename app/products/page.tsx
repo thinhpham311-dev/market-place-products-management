@@ -44,6 +44,19 @@ function ProductsPageContent() {
                 /v1/api/product/spu/all/list • limit={vm.pageSize} • page={vm.currentPage}
               </span>
             )}
+            {vm.isWarehouseFiltered && vm.activeWarehouse && (
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                <Icons.Boxes size={12} />
+                Kho: [{vm.activeWarehouse.code}] {vm.activeWarehouse.name}
+                <button
+                  type="button"
+                  onClick={vm.handleClearWarehouseFilter}
+                  className="ml-1 underline hover:text-emerald-900 dark:hover:text-emerald-100 cursor-pointer"
+                >
+                  Tất cả kho
+                </button>
+              </span>
+            )}
           </div>
         </div>
 
@@ -64,17 +77,21 @@ function ProductsPageContent() {
         isLoading={vm.isListWaiting}
         publishingIds={vm.publishingIds}
         unpublishingIds={vm.unpublishingIds}
-        serverPagination={{
-          currentPage: vm.currentPage,
-          pageSize: vm.pageSize,
-          totalItems: vm.serverMeta.totalItems,
-          totalPages: vm.serverMeta.totalPages,
-          hasNextPage: vm.serverMeta.hasNextPage,
-          isLoading: vm.isListWaiting,
-          statusCounts: vm.serverMeta.statusCounts,
-          onPageChange: vm.handlePageChange,
-          onPageSizeChange: vm.handlePageSizeChange,
-        }}
+        serverPagination={
+          vm.isWarehouseFiltered
+            ? undefined
+            : {
+                currentPage: vm.currentPage,
+                pageSize: vm.pageSize,
+                totalItems: vm.serverMeta.totalItems,
+                totalPages: vm.serverMeta.totalPages,
+                hasNextPage: vm.serverMeta.hasNextPage,
+                isLoading: vm.isListWaiting,
+                statusCounts: vm.serverMeta.statusCounts,
+                onPageChange: vm.handlePageChange,
+                onPageSizeChange: vm.handlePageSizeChange,
+              }
+        }
         onSelectProduct={vm.handleOpenDetail}
         onEditProduct={vm.handleOpenEdit}
         onDeleteProduct={vm.handleDeleteProduct}

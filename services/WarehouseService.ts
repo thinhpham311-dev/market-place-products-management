@@ -4,6 +4,7 @@ import {
   CreateOutboundPayload,
   CreateStockAdjustmentPayload,
   CreateStockTransferPayload,
+  QuickStockTransferPayload,
   CreateWarehousePayload,
   StockMovement,
   StockTransfer,
@@ -22,6 +23,7 @@ import {
   apiCreateOutboundReceipt,
   apiCreateStockAdjustment,
   apiCreateStockTransfer,
+  apiQuickStockTransfer,
   apiCreateWarehouse,
   apiDeleteWarehouse,
   apiDispatchStockTransfer,
@@ -54,6 +56,32 @@ import {
 } from "./warehouse/mappers";
 import { extractMetadataObject, isRecord } from "@/lib/utils/extract";
 
+function assertApiSuccessResponse(data: unknown): void {
+  if (!isRecord(data)) return;
+  const code = Number(
+    data.code ??
+      data.statusCode ??
+      (typeof data.status === "number" ? data.status : 0),
+  );
+  if (
+    data.status === "error" ||
+    data.success === false ||
+    (Number.isFinite(code) && code >= 400)
+  ) {
+    const msg =
+      typeof data.message === "string" && data.message.trim()
+        ? data.message.trim()
+        : `Yêu cầu thất bại (mã ${code || 400})`;
+    const err = new Error(msg) as Error & {
+      status?: number;
+      response?: { status?: number; data?: unknown };
+    };
+    err.status = code >= 400 ? code : 400;
+    err.response = { status: err.status, data };
+    throw err;
+  }
+}
+
 export const WarehouseService = {
   // 1. Role Assignment
   async assignUserRole(
@@ -80,6 +108,15 @@ export const WarehouseService = {
     payload: CreateStockTransferPayload,
   ): Promise<StockTransfer | null> {
     const res = await apiCreateStockTransfer(payload);
+    assertApiSuccessResponse(res.data);
+    return mapTransferDetailResponse(res.data);
+  },
+
+  async quickStockTransfer(
+    payload: QuickStockTransferPayload,
+  ): Promise<StockTransfer | null> {
+    const res = await apiQuickStockTransfer(payload);
+    assertApiSuccessResponse(res.data);
     return mapTransferDetailResponse(res.data);
   },
 

@@ -237,7 +237,14 @@ export function mapWarehouseInventoryResponse(
     const productObj = isRecord(raw.product) ? raw.product : null;
     const skuObj = isRecord(raw.sku) ? raw.sku : null;
     const quantity = toNumber(
-      raw.quantity ?? raw.stock ?? raw.inven_stock ?? raw.currentStock ?? raw.onHand,
+      raw.quantity ??
+        raw.qty ??
+        raw.stock ??
+        raw.inven_stock ??
+        raw.currentStock ??
+        raw.onHand ??
+        raw.totalQuantity ??
+        raw.total_quantity,
       0,
     );
     const reservedQuantity = toNumber(
@@ -249,24 +256,30 @@ export function mapWarehouseInventoryResponse(
       Math.max(0, quantity - reservedQuantity),
     );
 
-    const productId =
-      extractIdString(
-        raw.productId ?? raw.product_id ?? productObj?._id ?? productObj?.id,
-      ) || `prod-${idx}`;
+    const extractedProductId = extractIdString(
+      raw.productId ?? raw.product_id ?? productObj?._id ?? productObj?.id,
+    );
+    const productId = extractedProductId || '';
     const skuId =
       extractIdString(raw.skuId ?? raw.sku_id ?? skuObj?._id ?? skuObj?.id) ||
       undefined;
+    const sku = safeExtractString(
+      raw.skuCode ??
+        raw.sku_code ??
+        (typeof raw.sku === 'string' ? raw.sku : skuObj?.sku_code ?? skuObj?.code) ??
+        productObj?.sku,
+      (extractedProductId || `SKU-${idx + 1}`).slice(-8).toUpperCase(),
+    );
 
     return {
-      id: extractIdString(raw._id ?? raw.id) || `${fallbackWarehouseId}-${productId}-${idx}`,
+      id:
+        extractIdString(raw._id ?? raw.id) ||
+        `${fallbackWarehouseId}-${extractedProductId || sku}-${idx}`,
       warehouseId:
         extractIdString(raw.warehouseId ?? raw.warehouse_id) || fallbackWarehouseId,
       productId,
       skuId,
-      sku: safeExtractString(
-        raw.skuCode ?? raw.sku_code ?? (typeof raw.sku === 'string' ? raw.sku : skuObj?.sku_code ?? skuObj?.code) ?? productObj?.sku,
-        productId.slice(-8).toUpperCase(),
-      ),
+      sku,
       productName: safeExtractString(
         raw.productName ??
           raw.product_name ??
@@ -596,7 +609,11 @@ export function mapTransfersListResponse(data: unknown): StockTransfer[] {
 export function mapTransferDetailResponse(data: unknown): StockTransfer | null {
   const meta = extractMetadataObject(data);
   if (!meta) return null;
-  const doc = isRecord(meta.transfer) ? meta.transfer : meta;
+  const doc = isRecord(meta.transfer)
+    ? meta.transfer
+    : isRecord(meta.stockTransfer)
+    ? meta.stockTransfer
+    : meta;
   return mapTransferRecord(doc);
 }
 

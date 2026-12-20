@@ -10,6 +10,8 @@ export type ReceiptType = 'INBOUND' | 'OUTBOUND' | 'ADJUSTMENT';
 
 export type TransferStatus = 'PENDING' | 'IN_TRANSIT' | 'COMPLETED' | 'CANCELLED';
 
+export type TransferMode = 'standard' | 'quick';
+
 export type MovementType =
   | 'INBOUND'
   | 'OUTBOUND'
@@ -268,6 +270,8 @@ export interface CreateStockTransferPayload {
   reason?: string;
   note?: string;
 }
+
+export type QuickStockTransferPayload = CreateStockTransferPayload;
 
 export interface WarehouseQueryParams {
   page?: number;

@@ -16,7 +16,11 @@ import {
   bulkDelete,
   setAllProducts,
   mergeProducts,
+  syncWarehouseInventoryToProducts,
 } from '@/store/slices/productsSlice';
+import { setActiveWarehouse } from '@/store/slices/scopeSlice';
+import { WarehouseService } from '@/services/WarehouseService';
+import { WarehouseInventoryItem } from '@/types/warehouse';
 import {
   apiGetAllSpuList,
   apiPublishSpu,
@@ -51,6 +55,8 @@ export function useProductsPage() {
   const products = useAppSelector((s) => s.products.items);
   const categories = useAppSelector((s) => s.categories.items);
   const globalSearch = useAppSelector((s) => s.ui.globalSearch);
+  const { warehouses, activeWarehouseId } = useAppSelector((s) => s.scope);
+  const activeWarehouse = warehouses.find((w) => w.id === activeWarehouseId);
   const signedIn = useAppSelector((s) => s.auth.session.signedIn);
   const accessToken = useAppSelector((s) => s.auth.session.token);
   const userId = useAppSelector((s) => s.auth.user?.id);
@@ -68,6 +74,11 @@ export function useProductsPage() {
   const [loadedRequestKey, setLoadedRequestKey] = useState<string>('');
   const [fetchedPageProducts, setFetchedPageProducts] = useState<Product[] | null>(null);
   const [deletedIds, setDeletedIds] = useState<string[]>([]);
+  const [whInventoryState, setWhInventoryState] = useState<{
+    warehouseId: string;
+    items: WarehouseInventoryItem[];
+    loaded: boolean;
+  } | null>(null);
   const [serverMeta, setServerMeta] = useState<{
     totalItems: number;
     totalPages: number;
@@ -213,19 +224,160 @@ export function useProductsPage() {
     };
   }, [canFetch, requestKey, activeTab, currentPage, pageSize, dispatch]);
 
+  const isWarehouseFiltered = activeWarehouseId !== 'all';
+  const isCurrentWhInventoryLoaded =
+    isWarehouseFiltered &&
+    whInventoryState?.warehouseId === activeWarehouseId &&
+    whInventoryState.loaded;
+  const isFetchingWhInventory =
+    isWarehouseFiltered && whInventoryState?.warehouseId !== activeWarehouseId;
+
+  useEffect(() => {
+    if (!canFetch || !isWarehouseFiltered) return;
+    let cancelled = false;
+    const targetWhId = activeWarehouseId;
+
+    const loadWhInventory = async () => {
+      try {
+        const items = await WarehouseService.getWarehouseInventory(targetWhId, { limit: 200 });
+        if (cancelled) return;
+        setWhInventoryState({ warehouseId: targetWhId, items, loaded: true });
+        dispatch(
+          syncWarehouseInventoryToProducts({
+            warehouseId: targetWhId,
+            items: items.map((item) => ({
+              productId: item.productId || undefined,
+              sku: item.sku,
+              quantity: item.quantity,
+            })),
+          })
+        );
+      } catch {
+        if (!cancelled) {
+          setWhInventoryState({ warehouseId: targetWhId, items: [], loaded: false });
+        }
+      }
+    };
+
+    void loadWhInventory();
+    return () => {
+      cancelled = true;
+    };
+  }, [canFetch, isWarehouseFiltered, activeWarehouseId, refreshTick, dispatch]);
+
   const visiblePageProducts = useMemo(() => {
     const deletedSet = new Set(deletedIds);
-    if (fetchedPageProducts === null) {
-      return products.filter((p) => !deletedSet.has(p.id)).slice(0, pageSize);
+    const baseList = (() => {
+      if (fetchedPageProducts === null) {
+        return products.filter((p) => !deletedSet.has(p.id)).slice(0, pageSize);
+      }
+      const reduxById = new Map<string, Product>();
+      for (const p of products) {
+        reduxById.set(p.id, p);
+      }
+      return fetchedPageProducts
+        .filter((item) => !deletedSet.has(item.id))
+        .map((item) => reduxById.get(item.id) || item);
+    })();
+
+    if (!isWarehouseFiltered) {
+      return baseList;
     }
-    const reduxById = new Map<string, Product>();
-    for (const p of products) {
-      reduxById.set(p.id, p);
+
+    if (isCurrentWhInventoryLoaded) {
+      const activeItems = whInventoryState.items.filter((item) => item.quantity > 0);
+      const poolById = new Map<string, Product>();
+      for (const p of products) {
+        if (!deletedSet.has(p.id)) poolById.set(p.id, p);
+      }
+      for (const p of baseList) {
+        poolById.set(p.id, p);
+      }
+      const catalogPool = Array.from(poolById.values());
+
+      const matchedProducts: Product[] = [];
+      const matchedItemIds = new Set<string>();
+
+      for (const prod of catalogPool) {
+        const matched = activeItems.filter(
+          (item) =>
+            (Boolean(item.productId) &&
+              (item.productId === prod.id ||
+                item.productId === prod.product_id ||
+                item.productId === prod.spu_id)) ||
+            item.sku === prod.sku
+        );
+        if (matched.length > 0) {
+          matched.forEach((m) => matchedItemIds.add(m.id));
+          const qty = matched.reduce((sum, item) => sum + Math.max(0, item.quantity), 0);
+          if (qty > 0) {
+            matchedProducts.push({ ...prod, stock: qty });
+          }
+        }
+      }
+
+      // Include any warehouse API inventory items not yet in the loaded catalog page
+      for (const item of activeItems) {
+        if (matchedItemIds.has(item.id)) continue;
+        matchedProducts.push({
+          id: item.productId || item.id,
+          product_id: item.productId || undefined,
+          spu_id: item.productId || undefined,
+          sku: item.sku,
+          name: item.productName,
+          slug: item.sku.toLowerCase(),
+          description: '',
+          category: item.category || 'Kho hàng',
+          categoryId: '',
+          brand: '',
+          tags: [],
+          price: item.unitCost || 0,
+          costPrice: item.unitCost || 0,
+          stock: item.quantity,
+          lowStockThreshold: item.lowStockThreshold,
+          warehouseLocation: item.location,
+          warehouseStock: { [item.warehouseId]: item.quantity },
+          thumbnail: item.thumbnail || '',
+          images: item.thumbnail ? [item.thumbnail] : [],
+          status: 'active',
+          soldCount: 0,
+          rating: 0,
+          reviewCount: 0,
+          revenue: 0,
+          hasVariants: false,
+          channels: ['website'],
+          createdAt: item.updatedAt || new Date().toISOString(),
+          updatedAt: item.updatedAt || new Date().toISOString(),
+        });
+      }
+
+      return matchedProducts;
     }
-    return fetchedPageProducts
-      .filter((item) => !deletedSet.has(item.id))
-      .map((item) => reduxById.get(item.id) || item);
-  }, [fetchedPageProducts, products, pageSize, deletedIds]);
+
+    // Fallback when warehouse API isn't available (e.g. demo warehouse): filter by local warehouseStock
+    return baseList
+      .map((prod) => {
+        if (prod.warehouseStock && typeof prod.warehouseStock[activeWarehouseId] === 'number') {
+          return { ...prod, stock: prod.warehouseStock[activeWarehouseId] };
+        }
+        return prod;
+      })
+      .filter((prod) => {
+        if (prod.warehouseStock && typeof prod.warehouseStock[activeWarehouseId] === 'number') {
+          return prod.warehouseStock[activeWarehouseId] > 0;
+        }
+        return prod.stock > 0;
+      });
+  }, [
+    fetchedPageProducts,
+    products,
+    pageSize,
+    deletedIds,
+    isWarehouseFiltered,
+    isCurrentWhInventoryLoaded,
+    whInventoryState,
+    activeWarehouseId,
+  ]);
 
   const handleOpenCreate = () => router.push('/products/new');
   const handleOpenEdit = (product: Product) => router.push(`/products/${product.id}/edit`);
@@ -400,14 +552,22 @@ export function useProductsPage() {
     dispatch(showToast(`Đã cập nhật trạng thái cho ${ids.length} sản phẩm.`));
   };
 
-  const headerCount =
-    serverMeta.statusCounts?.all ?? Math.max(serverMeta.totalItems, visiblePageProducts.length);
+  const handleClearWarehouseFilter = useCallback(() => {
+    dispatch(setActiveWarehouse('all'));
+  }, [dispatch]);
+
+  const headerCount = isWarehouseFiltered
+    ? visiblePageProducts.length
+    : serverMeta.statusCounts?.all ?? Math.max(serverMeta.totalItems, visiblePageProducts.length);
 
   return {
     t,
     canAccess,
     categories,
     globalSearch,
+    activeWarehouse,
+    isWarehouseFiltered,
+    handleClearWarehouseFilter,
     currentPage,
     pageSize,
     pendingDeleteIds,
@@ -417,7 +577,7 @@ export function useProductsPage() {
     unpublishingIds,
     fetchedPageProducts,
     serverMeta,
-    isListWaiting,
+    isListWaiting: isListWaiting || isFetchingWhInventory,
     visiblePageProducts,
     headerCount,
     handlePageChange,
